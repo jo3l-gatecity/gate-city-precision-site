@@ -448,3 +448,37 @@ h3,
 h1 {
   letter-spacing: 0.01em;
 }
+
+/* Hero background: faint aerospace wireframe (decorative) */
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: url("assets/hero-wireframe.jpg");
+  background-size: cover;
+  background-position: right center;
+  background-repeat: no-repeat;
+  opacity: 0.28;
+  pointer-events: none;
+}
+
+.hero > .wrap {
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 760px) {
+  .hero::before {
+    background-position: 85% center;
+    opacity: 0.16;
+    -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.35), #000 70%);
+    mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.35), #000 70%);
+  }
+}
