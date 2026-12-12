@@ -433,3 +433,18 @@ dd {
     border: 1px solid CanvasText;
   }
 }
+
+/* Display font: Keania One (Google Fonts, OFL) for headings, all caps */
+h1,
+h2,
+h3,
+.brand span {
+  font-family: "Keania One", var(--sans);
+  font-weight: 400;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+h1 {
+  letter-spacing: 0.01em;
+}
