@@ -31,6 +31,9 @@ section[id] {
 body {
   margin: 0;
   overflow-x: clip;
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
   background:
     radial-gradient(1200px 480px at 80% -10%, rgba(240, 194, 122, 0.06), transparent 60%),
     var(--bg);
@@ -449,16 +452,11 @@ h1 {
   letter-spacing: 0.01em;
 }
 
-/* Hero background: faint aerospace wireframe (decorative) */
-.hero {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-}
-
-.hero::before {
+/* Page background: the same faint aerospace wireframe, fixed so it
+   covers the viewport from top to bottom without a repeating seam. */
+body::before {
   content: "";
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: -1;
   background-image: url("assets/hero-wireframe.jpg");
@@ -469,16 +467,9 @@ h1 {
   pointer-events: none;
 }
 
-.hero > .wrap {
-  position: relative;
-  z-index: 1;
-}
-
 @media (max-width: 760px) {
-  .hero::before {
+  body::before {
     background-position: 85% center;
     opacity: 0.16;
-    -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.35), #000 70%);
-    mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.35), #000 70%);
   }
 }
