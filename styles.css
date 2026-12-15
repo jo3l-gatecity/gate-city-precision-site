@@ -377,6 +377,19 @@ dd {
   font-size: 0.92rem;
 }
 
+.footer-social a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.footer-social a:hover,
+.footer-social a:focus-visible {
+  color: var(--accent);
+}
+
 @media (max-width: 760px) {
   :root {
     --header: 9.4rem;
