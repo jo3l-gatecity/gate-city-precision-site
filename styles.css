@@ -377,6 +377,12 @@ dd {
   font-size: 0.92rem;
 }
 
+.footer-social {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+}
+
 .footer-social a {
   display: inline-flex;
   align-items: center;
