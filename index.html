@@ -14,6 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Keania+One&display=swap">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="quote.css">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -45,7 +46,8 @@
         <p class="tagline">Precision CNC machining for medical and aerospace prototypes.</p>
         <p class="lede">Prototyping and CNC machining in metals and plastics from a veteran-owned shop with more than 25 years of experience.</p>
         <div class="hero-actions">
-          <a class="button" href="#services">View services</a>
+          <button class="button quote-open" type="button" data-quote-open>Get a Quote</button>
+          <a class="button button-quiet" href="#services">View services</a>
           <a class="button button-quiet" href="#contact">Contact the shop</a>
         </div>
         <dl class="facts">
@@ -144,6 +146,9 @@
         <div>
           <h2 id="contact-heading">Contact</h2>
           <p>The shop is in Nashua, New Hampshire. Email or call Joel about a part, a drawing or a quote.</p>
+          <div class="contact-actions">
+            <button class="button quote-open" type="button" data-quote-open>Get a Quote</button>
+          </div>
         </div>
         <dl class="contact">
           <div>
@@ -180,5 +185,157 @@
       </p>
     </div>
   </footer>
+  <!-- Quote request popup (Google Workspace / Apps Script backend) -->
+  <div class="quote-overlay" id="quote-overlay" hidden>
+    <div class="quote-dialog" id="quote-dialog" role="dialog" aria-modal="true" aria-labelledby="quote-title" tabindex="-1">
+
+      <!-- Form -->
+      <div class="quote-panel" id="quote-form-panel">
+        <div class="quote-head">
+          <div>
+            <h2 class="quote-title" id="quote-title">Request a Quote</h2>
+            <p class="quote-sub">Tell us about your part. <span class="req" aria-hidden="true">*</span> Required</p>
+          </div>
+          <button class="quote-close" type="button" data-quote-close aria-label="Close quote form">&times;</button>
+        </div>
+
+        <form class="quote-form" id="quote-form" novalidate>
+          <div class="qf">
+            <label for="qf-name">Name <span class="req" aria-hidden="true">*</span></label>
+            <input id="qf-name" name="name" type="text" autocomplete="name" placeholder="Your name" required aria-required="true">
+          </div>
+          <div class="qf">
+            <label for="qf-company">Company</label>
+            <input id="qf-company" name="company" type="text" autocomplete="organization" placeholder="Company name">
+          </div>
+          <div class="qf">
+            <label for="qf-email">Email <span class="req" aria-hidden="true">*</span></label>
+            <input id="qf-email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@company.com" required aria-required="true">
+          </div>
+          <div class="qf">
+            <label for="qf-phone">Phone</label>
+            <input id="qf-phone" name="phone" type="tel" autocomplete="tel" placeholder="(optional)">
+          </div>
+
+          <div class="qf qf-full">
+            <label for="qf-description">Part / Project Description <span class="req" aria-hidden="true">*</span></label>
+            <textarea id="qf-description" name="description" rows="2" placeholder="Part name or number, process (milling / turning), key features…" required aria-required="true"></textarea>
+          </div>
+
+          <div class="qf">
+            <label for="qf-material">Material</label>
+            <select id="qf-material" name="material">
+              <option value="">Select material…</option>
+              <option>Aluminum 6061 / 7075</option>
+              <option>Stainless Steel</option>
+              <option>Carbon / Alloy Steel</option>
+              <option>Titanium</option>
+              <option>Engineering Plastics</option>
+              <option>Other / Per Print</option>
+            </select>
+          </div>
+          <div class="qf">
+            <label for="qf-delivery">Target Delivery Date / Lead Time</label>
+            <div class="qf-two">
+              <select id="qf-delivery" name="delivery" aria-label="Lead time">
+                <option>Standard lead time</option>
+                <option>Rush</option>
+                <option>Specific date</option>
+              </select>
+              <input id="qf-delivery-date" name="deliveryDate" type="date" aria-label="Target delivery date">
+            </div>
+          </div>
+
+          <fieldset class="qf qf-full qf-group">
+            <legend>Quantity</legend>
+            <div class="qf-chips">
+              <label class="qf-chip"><input type="radio" name="quantity" value="Prototype (1–10)"><span>Prototype (1–10)</span></label>
+              <label class="qf-chip"><input type="radio" name="quantity" value="Short run (11–100)"><span>Short run (11–100)</span></label>
+              <label class="qf-chip"><input type="radio" name="quantity" value="Production (100+)"><span>Production (100+)</span></label>
+              <label class="qf-chip"><input type="radio" name="quantity" value="Multiple quantity breaks"><span>Multiple quantity breaks</span></label>
+            </div>
+          </fieldset>
+
+          <fieldset class="qf qf-full qf-group">
+            <legend>Finish / Outside Processes</legend>
+            <div class="qf-checks">
+              <label class="qf-check"><input type="checkbox" name="finish" value="As-machined"><span>As-machined</span></label>
+              <label class="qf-check"><input type="checkbox" name="finish" value="Anodize"><span>Anodize</span></label>
+              <label class="qf-check"><input type="checkbox" name="finish" value="Passivate"><span>Passivate</span></label>
+              <label class="qf-check"><input type="checkbox" name="finish" value="Bead blast"><span>Bead blast</span></label>
+              <label class="qf-check"><input type="checkbox" name="finish" value="Heat treat"><span>Heat treat</span></label>
+              <label class="qf-check"><input type="checkbox" name="finish" value="Per print"><span>Per print</span></label>
+            </div>
+          </fieldset>
+
+          <div class="qf qf-full">
+            <label for="qf-notes">Certs &amp; Tolerance Notes</label>
+            <textarea id="qf-notes" name="notes" rows="2" placeholder="Material certs, Certificate of Conformance, inspection, tight tolerances, special callouts…"></textarea>
+          </div>
+
+          <div class="qf qf-full">
+            <span class="qf-label" id="qf-files-label">Print / CAD Files</span>
+            <div class="qf-upload" id="qf-drop">
+              <span class="qf-upload-ic" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5.5 11.5 12 5l6.5 6.5"/></svg>
+              </span>
+              <div>
+                <div class="qf-upload-t">Drag files here or <label class="qf-browse" for="qf-files">browse</label></div>
+                <div class="qf-upload-s">PDF, STEP, STP, IGES, IGS, DXF, SLDPRT, ZIP · optional · up to 15 MB total</div>
+              </div>
+              <input class="qf-file-input" id="qf-files" type="file" multiple accept=".pdf,.step,.stp,.iges,.igs,.dxf,.sldprt,.sldasm,.dwg,.zip,.x_t,.x_b" aria-labelledby="qf-files-label">
+            </div>
+            <ul class="qf-file-list" id="qf-file-list" aria-live="polite"></ul>
+            <p class="qf-file-error" id="qf-file-error" role="alert" hidden></p>
+            <p class="qf-itar"><span aria-hidden="true">⚠</span> <span>Do not upload ITAR-controlled files via web form — email <a href="mailto:joel@gatecityprecision.com">joel@gatecityprecision.com</a> or call <a href="tel:+16033868842">603-386-8842</a> directly.</span></p>
+          </div>
+
+          <!-- Honeypot: hidden from people, bots fill it in -->
+          <div class="qf-hp" aria-hidden="true">
+            <label for="qf-website">Website</label>
+            <input id="qf-website" name="website" type="text" tabindex="-1" autocomplete="off">
+          </div>
+
+          <p class="qf-error" id="qf-error" role="alert" hidden></p>
+
+          <div class="quote-foot">
+            <p class="quote-note">Submissions go to the shop’s Google Workspace inbox.</p>
+            <button class="button quote-submit" id="quote-submit" type="submit">
+              <span class="quote-submit-label">Submit Quote Request</span>
+              <span class="quote-spinner" aria-hidden="true"></span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Confirmation -->
+      <div class="quote-panel quote-result" id="quote-success-panel" hidden>
+        <button class="quote-close quote-close-float" type="button" data-quote-close aria-label="Close">&times;</button>
+        <div class="quote-ok" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#f0c27a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12.5l5 5 10-11"/></svg>
+        </div>
+        <h2 class="quote-title" id="quote-success-title" tabindex="-1">Quote Request Received</h2>
+        <p class="quote-to">Sent to <b>joel@gatecityprecision.com</b><br>Joel typically responds within 1 business day.</p>
+        <dl class="quote-summary" id="quote-summary"></dl>
+        <button class="button quote-done" type="button" data-quote-close>Close</button>
+        <p class="quote-powered">Powered by Google Workspace</p>
+      </div>
+
+      <!-- Error fallback -->
+      <div class="quote-panel quote-result" id="quote-error-panel" hidden>
+        <button class="quote-close quote-close-float" type="button" data-quote-close aria-label="Close">&times;</button>
+        <div class="quote-ok quote-warn" aria-hidden="true">!</div>
+        <h2 class="quote-title" id="quote-error-title" tabindex="-1">Something Went Wrong</h2>
+        <p class="quote-to">Your request could not be sent right now. Please email your details and prints to <b><a href="mailto:joel@gatecityprecision.com">joel@gatecityprecision.com</a></b> or call <b><a href="tel:+16033868842">603-386-8842</a></b>.</p>
+        <div class="quote-result-actions">
+          <button class="button" type="button" id="quote-retry">Back to form</button>
+          <button class="button button-quiet" type="button" data-quote-close>Close</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <script src="quote.js" defer></script>
 </body>
 </html>
