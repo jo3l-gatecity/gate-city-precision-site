@@ -443,7 +443,7 @@ async function runProductionHost(browser) {
   const empty = await text(page, '#estimate-body');
   record(
     'production configured endpoint shows the live price and no mock',
-    /\$325\.20/.test(empty) && !/mock/i.test(empty) && !/cycle time/i.test(empty) && !/Calculating/.test(empty),
+    /\$415\.20/.test(empty) && !/mock/i.test(empty) && !/cycle time/i.test(empty) && !/Calculating/.test(empty),
     empty.slice(0, 220)
   );
 

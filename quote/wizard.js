@@ -142,7 +142,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (reasons.indexOf('oversize') !== -1 || /larger than/i.test(joined)) {
       messages.push('This part is larger than our machine can hold, so it needs a hand quote.');
     }
-    if (reasons.indexOf('setups_over_4') !== -1 || reasons.indexOf('undercut') !== -1) {
+    if (reasons.indexOf('setups_over_4') !== -1 || reasons.indexOf('undercut') !== -1 || reasons.indexOf('detection_failed') !== -1) {
       messages.push('This part needs a quick review by Joel. Continue and send it to Joel with Request a Quote.');
     }
     if (!messages.length) {
@@ -435,7 +435,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       itarCui: options.itarCui || ''
     };
     var sides = sideDetectionFields(options.measurements);
-    if (sides && !options.parseFailed) {
+    if (sides && sides.detectionFailed && !options.parseFailed) {
+      body.detectionFailed = true;
+    } else if (sides && !options.parseFailed) {
       body.machinedSideCount = sides.machinedSideCount;
       body.setupsOver4 = sides.setupsOver4;
       body.hasUndercut = sides.hasUndercut;
@@ -1145,6 +1147,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var submitSides = sideDetectionFields(state.measurements);
     payload.machinedSideCount = submitSides ? submitSides.machinedSideCount : null;
     payload.detectionUncertain = submitSides ? submitSides.detectionUncertain : null;
+    if (state.measurements && state.measurements.sides && state.measurements.sides.detectionFailed) payload.detectionFailed = true;
     return payload;
   }
 

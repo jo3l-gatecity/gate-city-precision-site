@@ -158,7 +158,8 @@
     try {
       sides = detectMachinedSides(meshes);
     } catch (err) {
-      sides = null;
+      // Detection failed: pricing must send the part to review, never fall back to a low count.
+      sides = { detectionFailed: true };
     }
     return {
       sides: sides,
@@ -207,6 +208,10 @@
       axisDot: 0.99,
       unassignedShareMax: v('SIDE_UNASSIGNED_SHARE_MAX', 0.05),
       budgetMs: v('SIDE_DETECTION_BUDGET_MS', 200),
+      // Longest sideways reach a tool is assumed to have from the stock boundary on a side.
+      maxReachIn: v('MAX_REACH_IN', 2.0),
+      // Planar faces whose normals are more than 8 degrees off every axis.
+      offAxisShareMax: v('SIDE_OFF_AXIS_SHARE_MAX', 0.30),
       maxSamplesPerFace: 12
     };
   }
@@ -352,7 +357,7 @@
     return on;
   }
 
-  // Sample points on a face: triangle centroids plus edge midpoints, capped per face.
+  // Sample points on a face: triangle centroids, capped per face.
   function faceSamples(model, face, cap) {
     var out = [];
     var n = face.tris.length;
@@ -382,11 +387,17 @@
     var stockArea = 0;
     var totalArea = 0;
     var debugFaces = [];
+    var planarArea = 0;
+    var offAxisPlanarArea = 0;
 
     model.faces.forEach(function (face, fi) {
       totalArea += face.area;
       if (!face.tris.length || face.area < 1e-10) return;
       var g = faceGeometry(model, face, cfg);
+      if (g.planar) {
+        planarArea += face.area;
+        if (g.axis < 0) offAxisPlanarArea += face.area;
+      }
       var stock = stockSide(model, g, cfg);
       if (stock >= 0) {
         stockArea += face.area;
@@ -406,6 +417,7 @@
         return;
       }
 
+      var faceMin = g.min, faceMax = g.max;
       var samples = faceSamples(model, face, cfg.maxSamplesPerFace);
       var clearCount = [0, 0, 0, 0, 0, 0];
       var used = 0;
@@ -415,8 +427,15 @@
         for (var d = 0; d < 6; d++) {
           var dir = SIDE_DIRS[d];
           // A direction pointing into the surface cannot machine it.
-          if (dir[0] * s.n[0] + dir[1] * s.n[1] + dir[2] * s.n[2] < -0.05) continue;
-          if (rayHit(model, o, dir, eps * 0.5) === Infinity) clearCount[d]++;
+          var facing = dir[0] * s.n[0] + dir[1] * s.n[1] + dir[2] * s.n[2];
+          if (facing < -0.05) continue;
+          if (rayHit(model, o, dir, eps * 0.5) !== Infinity) continue;
+          // Sideways access only counts within the tool reach from the stock boundary on that side.
+          // A face that faces the direction (normal . d > 0.1) counts however deep it is.
+          // The whole face must be within reach: measure to its farthest point from that side.
+          var axis = d >> 1;
+          var depth = (d % 2 === 0) ? model.max[axis] - faceMin[axis] : faceMax[axis] - model.min[axis];
+          if (depth <= cfg.maxReachIn + cfg.stockTolIn || facing > 0.1) clearCount[d]++;
         }
       });
       var reach = [];
@@ -470,6 +489,9 @@
     // Features whose samples were inconclusive and unreachable are treated as needing a side.
     if (unassignedArea > 0) detected = Math.min(6, detected + 0);
 
+    var offAxisShare = planarArea > 0 ? offAxisPlanarArea / planarArea : 0;
+    if (offAxisShare > cfg.offAxisShareMax) uncertainReasons.push('off_axis_faces');
+
     var elapsed = Date.now() - started;
     if (elapsed > cfg.budgetMs) uncertainReasons.push('time_budget');
     var uncertain = uncertainReasons.length > 0;
@@ -488,6 +510,7 @@
         features: features.length,
         uncertainReasons: uncertainReasons.filter(function (x, i, arr) { return arr.indexOf(x) === i; }),
         elapsedMs: elapsed,
+        offAxisPlanarShare: Number(offAxisShare.toFixed(3)),
         triangles: model.tris.length,
         faces: debugFaces
       }

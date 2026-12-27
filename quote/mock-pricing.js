@@ -52,8 +52,8 @@
     }
     var bbox = payload.measurements && payload.measurements.bboxIn;
     // Preview only: parts the side check flags go to review, like the private pricing script.
-    if (payload.setupsOver4 === true || payload.hasUndercut === true) {
-      reasons.push(payload.hasUndercut === true ? 'undercut' : 'setups_over_4');
+    if (payload.setupsOver4 === true || payload.hasUndercut === true || payload.detectionFailed === true) {
+      reasons.push(payload.hasUndercut === true ? 'undercut' : (payload.setupsOver4 === true ? 'setups_over_4' : 'detection_failed'));
       messages.push('This part needs a quick review by Joel. Continue and send it to Joel with Request a Quote.');
     }
     if (bbox && Math.max(bbox[0], bbox[1], bbox[2]) > 21) {

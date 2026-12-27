@@ -49,7 +49,11 @@
     SIDE_STOCK_PLANE_TOL_IN: 0.002,
     // Unassigned feature area above this share marks detection as uncertain.
     SIDE_UNASSIGNED_SHARE_MAX: 0.05,
-    SIDE_DETECTION_BUDGET_MS: 200
+    SIDE_DETECTION_BUDGET_MS: 200,
+    // Longest sideways reach assumed for a tool, measured from the stock boundary on that side.
+    MAX_REACH_IN: 2.0,
+    // If more than this share of planar area is off every axis by more than 8 degrees, detection is uncertain.
+    SIDE_OFF_AXIS_SHARE_MAX: 0.30
   };
 
   if (typeof module === 'object' && module.exports) {

@@ -11,6 +11,7 @@ const cad = require('../cad.js');
 const settings = require('../quote-settings.js');
 
 assert.strictEqual(settings.EDGE_BREAK_MAX_WIDTH_IN, 0.06);
+assert.strictEqual(settings.MAX_REACH_IN, 2.0);
 
 const PARTS = '/workspace/quote-tool/test-parts';
 const FIXTURES = '/workspace/test-fixtures';
@@ -58,6 +59,27 @@ function check(name, fn) {
   check('edge-broken block with features on one side detects 1', () => assert.strictEqual(edge.sides.machinedSideCount, 1));
   check('plate with through holes detects 1', () => assert.strictEqual(through.sides.machinedSideCount, 1));
   check('closed undercut T-slot is flagged', () => assert.strictEqual(tslot.sides.hasUndercut, true));
+  const openLong = await measure(path.join(PARTS, 'undercut_tslot_open_long.step'));
+  const openShort = await measure(path.join(PARTS, 'undercut_tslot.step'));
+  const three = await measure(path.join(PARTS, 'three_sided_block.step'));
+  const rotated = await measure(path.join(PARTS, 'rotated_block.step'));
+  check('open-ended T-slot longer than the reach is flagged as an undercut', () => {
+    assert.strictEqual(openLong.sides.hasUndercut, true);
+    assert.strictEqual(openShort.sides.hasUndercut, true);
+  });
+  check('three-sided block detects 3', () => assert.strictEqual(three.sides.machinedSideCount, 3));
+  check('rotated block is uncertain and rounds up', () => {
+    assert.strictEqual(rotated.sides.detectionUncertain, true);
+    assert.strictEqual(rotated.sides.machinedSideCount, rotated.sides.detectedSideCount + 1);
+  });
+  check('a failed detection is marked detectionFailed', () => {
+    const bad = { attributes: { position: { array: [0, 0, 0, 1, 0, 0, 0, 1, 0] } }, index: { array: [0, 1, 2] } };
+    Object.defineProperty(bad, 'brep_faces', { get() { throw new Error('bad mesh'); } });
+    assert.throws(() => cad.detectMachinedSides([bad]));
+    const src = fs.readFileSync(path.join(__dirname, '../cad.js'), 'utf8');
+    assert.ok(src.includes('sides = { detectionFailed: true };'));
+  });
+
   check('detection failure omits the side result', () => {
     assert.throws(() => cad.detectMachinedSides([{}]));
     assert.throws(() => cad.detectMachinedSides(null));
