@@ -111,7 +111,7 @@ async function runViewport(browser, width, height, tag) {
   await reset(page);
   await upload(page, path.join(FIXTURES, 'photo.jpg'));
   err = await text(page, '#upload-error');
-  record(tag + ' jpg rejected', /not a STEP or IGES file/i.test(err), err);
+  record(tag + ' jpg rejected', err === 'Please export your part as a STEP (.step/.stp) file and upload that.', err);
 
   await reset(page);
   await upload(page, path.join(FIXTURES, 'renamed_photo.step'));
@@ -124,6 +124,32 @@ async function runViewport(browser, width, height, tag) {
   const estimate = await text(page, '#estimate-body');
   record(tag + ' corrupt STEP manual quote', wizardVisible && /hand quote/i.test(estimate) && /could not be opened/i.test(estimate), estimate.slice(0, 180));
   if (tag === 'desktop') await shot(page, 'desktop_manual_corrupt.png');
+
+  // Multi-body handling
+  const MB = 'This file has more than one solid body. Please upload one part per file.';
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'milled_block.step'));
+  await page.waitForFunction(() => /per part/.test(document.getElementById('estimate-body').textContent), { timeout: 30000 });
+  const plainBlock = await text(page, '#estimate-body');
+  const plainMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'solid_plus_surface.step'));
+  await page.waitForFunction(() => /per part|hand quote|solid body/i.test(document.getElementById('estimate-body').textContent), { timeout: 30000 });
+  const surfBlock = await text(page, '#estimate-body');
+  const surfMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
+  record(tag + ' solid plus surface body priced as the solid alone', /per part/.test(surfBlock) && surfBlock === plainBlock && surfMeasures.join('|') === plainMeasures.join('|'), surfMeasures.join(' | ') + ' :: ' + surfBlock.slice(0, 120));
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'two_solids.step'));
+  await new Promise((r) => setTimeout(r, 1500));
+  const twoEst = await text(page, '#estimate-body');
+  const twoLeft = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
+  const twoReason = await text(page, '#process-reason').catch(() => '');
+  record(tag + ' two solids show multi-body message in both panels, no price',
+    twoEst.includes(MB) && twoLeft.join(' ').includes(MB) && !/per part/.test(twoEst) && !/could not be opened/i.test(twoEst + twoLeft.join(' ') + twoReason) && !/did not open/i.test(twoLeft.join(' ')),
+    twoLeft.join(' | ') + ' :: ' + twoEst.slice(0, 160));
+  if (tag === 'desktop') await shot(page, 'desktop_multibody_message.png');
 
   // Clock part
   await reset(page);
