@@ -11,4 +11,11 @@
   document.querySelectorAll('[data-homepage-secondary-cta]').forEach(function (el) {
     el.textContent = HOMEPAGE_SECONDARY_CTA_LABEL;
   });
+
+  if (new URLSearchParams(window.location.search).get('quote') === '1') {
+    window.setTimeout(function () {
+      var openBtn = document.querySelector('[data-quote-open]');
+      if (openBtn) openBtn.click();
+    }, 0);
+  }
 })();

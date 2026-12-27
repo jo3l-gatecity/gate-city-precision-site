@@ -6,9 +6,11 @@ This folder is a draft `/quote` page for Gate City Precision. It is not linked f
 - The browser sends part measurements and customer choices to `PRICING_ENDPOINT`. It does not contain shop rates, markups, or the pricing formula.
 - `PRICING_ENDPOINT` is empty in this draft. While it is empty, down, or slow, the page shows no instant price and asks the customer to send the part for review.
 - `quote/tests/mock-pricing-server.js` is a clearly fake local mock so preview and tests can run without the private pricing script.
-- Process choices are `Milling only` and `Milling + turning`. Payload `process` is `milling` or `milling_turning`.
-- Milling + turning skips the instant price and goes to Send for review.
-- If the roundness check flags a part, `looks_round` is true and the request goes to a hand quote even when Milling only is selected.
+- The only process is CNC milling. Payload `process` is always `milling`.
+- Turning or lathe work goes through Request a Quote on the homepage.
+- If the roundness check flags a part, `looks_round` is true and the request goes to a hand quote.
+- Finish choices are as-machined, bead blast, Type II anodize clear, and Type II anodize black.
+- Quality choices are Certificate of Conformance, dimensional inspection report, and AS9102 First Article.
 - `ENABLE_SUBMIT` is `false`, so Send for review is a dry run.
 - Job-fit rating is not built. The payload already stores the fields a later rating would read.
 
@@ -39,7 +41,7 @@ These flat payload fields are the planned quote-sheet columns for a later job-fi
 | Surface area | `surfaceAreaIn2` | square inches |
 | Face count | `faceCount` | integer |
 | Looks round | `looks_round` | boolean |
-| Process | `process` | `milling` or `milling_turning` |
+| Process | `process` | `milling` |
 | Estimated operations | `estimatedOperationCount` | integer |
 | Estimated setups | `estimatedSetupCount` | integer |
 | Estimated cycle time | `estimatedCycleTimeMin` | minutes |
@@ -48,11 +50,8 @@ These flat payload fields are the planned quote-sheet columns for a later job-fi
 | Finish | `finish` | text |
 | Bead blast | `beadBlast` | boolean |
 | Anodize | `anodize` | boolean |
-| Anodize color | `anodizeColor` | text |
-| Special finish | `finishSpecial` | boolean |
+| Anodize color | `anodizeColor` | `clear`, `black`, or empty |
 | Dimensional report | `dimensionalReport` | boolean |
-| 100% inspection | `inspection100` | boolean |
-| CMM report | `cmmReport` | boolean |
 | First article | `firstArticle` | boolean |
 | Certificate of conformance | `certificateOfConformance` | boolean |
 | Quantity | `quantity` | pieces |

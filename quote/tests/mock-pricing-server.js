@@ -38,13 +38,17 @@ function fakePrice(payload) {
     reasons.push('looks_round');
     messages.push('This part looks round, so Joel will review the best way to make it and get back to you within one business day.');
   }
-  if (payload.process === 'milling_turning') {
-    reasons.push('milling_turning');
-    messages.push('Milling + turning parts are quoted by hand. We\'ll get back to you within one business day.');
+  if (payload.process && payload.process !== 'milling') {
+    reasons.push('unsupported_process');
+    messages.push('This draft prices CNC milling only. Use Request a Quote for other work.');
   }
-  if (payload.finishSpecial) {
-    reasons.push('finish_special');
-    messages.push('Masking, plugging, or a special finish color is quoted by hand.');
+  if (payload.finishSpecial || payload.inspection100 || payload.cmmReport || (payload.beadBlast && payload.anodize)) {
+    reasons.push('unsupported_option');
+    messages.push('That option is not offered in this draft. Use Request a Quote.');
+  }
+  if (payload.anodize && payload.anodizeColor && payload.anodizeColor !== 'clear' && payload.anodizeColor !== 'black') {
+    reasons.push('unsupported_option');
+    messages.push('That finish is not offered in this draft. Use Request a Quote.');
   }
   if (qty >= 100) {
     reasons.push('quantity');
@@ -74,7 +78,7 @@ function fakePrice(payload) {
 
   function row(quantity) {
     const rush = payload.leadTime === 'rush' ? 1.2 : 1;
-    const each = money((20 + (payload.beadBlast ? 3 : 0) + (payload.anodize ? 4 : 0) + (payload.dimensionalReport ? 2 : 0) + (payload.inspection100 ? 6 : 0) + (payload.cmmReport ? 7 : 0) + (payload.firstArticle ? 5 : 0) + (payload.certificateOfConformance ? 1 : 0) + (100 / quantity)) * rush);
+    const each = money((20 + (payload.beadBlast ? 3 : 0) + (payload.anodize ? 4 : 0) + (payload.dimensionalReport ? 2 : 0) + (payload.firstArticle ? 5 : 0) + (payload.certificateOfConformance ? 1 : 0) + (100 / quantity)) * rush);
     return {
       quantity: quantity,
       perPart: each,
@@ -92,14 +96,11 @@ function fakePrice(payload) {
   result.estimateLowUsd = current.perPartLow;
   result.estimateHighUsd = current.perPartHigh;
   result.breaks = [1, 5, 10, 25, 50].map(row);
-  if (payload.beadBlast && payload.anodize) result.finishLines.push({ label: 'Bead blast with anodize', cost: 3, extraLeadDays: 1 });
-  else if (payload.beadBlast) result.finishLines.push({ label: 'Bead blast', cost: 3, extraLeadDays: 1 });
+  if (payload.beadBlast) result.finishLines.push({ label: 'Bead blast', cost: 3, extraLeadDays: 1 });
   if (payload.anodize) result.finishLines.push({ label: 'Type II anodize ' + (payload.anodizeColor || ''), cost: 4, extraLeadDays: 1 });
-  if (payload.dimensionalReport) result.addonLines.push({ label: 'Dimensional report, in-house, first piece', cost: 2, extraLeadDays: 1 });
-  if (payload.firstArticle) result.addonLines.push({ label: 'AS9102 FAI, outsourced', cost: 5, extraLeadDays: 1 });
-  if (payload.inspection100) result.addonLines.push({ label: '100% inspection', cost: 6, extraLeadDays: 1 });
-  if (payload.cmmReport) result.addonLines.push({ label: 'Outside lab or CMM report', cost: 7, extraLeadDays: 1 });
-  if (payload.certificateOfConformance) result.addonLines.push({ label: 'Certificate of conformance', cost: 1, extraLeadDays: 0 });
+  if (payload.dimensionalReport) result.addonLines.push({ label: 'Dimensional inspection report (first piece)', cost: 2, extraLeadDays: 1 });
+  if (payload.firstArticle) result.addonLines.push({ label: 'AS9102 First Article', cost: 5, extraLeadDays: 1 });
+  if (payload.certificateOfConformance) result.addonLines.push({ label: 'Certificate of Conformance', cost: 1, extraLeadDays: 0 });
   if (payload.beadBlast) result.leadTimeDays += 1;
   if (payload.anodize) result.leadTimeDays += 1;
   if (payload.firstArticle) result.leadTimeDays += 1;

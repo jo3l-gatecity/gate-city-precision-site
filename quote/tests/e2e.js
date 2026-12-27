@@ -131,8 +131,9 @@ async function runViewport(browser, width, height, tag) {
   const measures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
   record(tag + ' clock dimensions', /3\.300/.test(measures[0]) && /1\.000/.test(measures[0]), measures.join(' | '));
   record(tag + ' clock volume', /7\.31/.test(measures[1]), measures[1]);
-  const millingOnly = await page.$eval('input[name="process"][value="milling"]', (el) => el.checked);
-  record(tag + ' clock defaults to milling only', millingOnly);
+  const processChoiceGone = await page.$('input[name="process"]') === null;
+  const turningNote = await page.$eval('.process-pick', (el) => el.textContent);
+  record(tag + ' process choice removed', processChoiceGone && /CNC milling/.test(turningNote) && /Request a Quote/.test(turningNote), turningNote.trim());
   const priceText = await text(page, '#estimate-body');
   record(tag + ' clock estimate shown', /per part/.test(priceText) && /cycle time/.test(priceText), priceText.slice(0, 200));
   const disclaimer = await text(page, '.estimate-disclaimer');
@@ -163,32 +164,28 @@ async function runViewport(browser, width, height, tag) {
 
   await clickNext(page);
   if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_08_finish.png');
-  await clickSel(page, '#finish-blast');
+  const finishChoices = await page.$$eval('input[name="finish"]', (els) => els.map((el) => el.value));
+  record(tag + ' finish choices are the four remaining options', finishChoices.join(',') === 'as-machined,bead-blast,anodize-clear,anodize-black', finishChoices.join(','));
+  const removedFinish = await page.$('#finish-special, #finish-anodize, input[name="anodizeColor"][value="gold"]');
+  record(tag + ' removed finish options are gone', !removedFinish);
+  await clickSel(page, 'input[name="finish"][value="bead-blast"]');
   body = await text(page, '#estimate-body');
   record(tag + ' bead blast priced', /per part/.test(body) && /Bead blast/.test(body), body.slice(0, 160));
-  await clickSel(page, '#finish-anodize');
-  const anodizeVisible = await page.$eval('#anodize-color-field', (el) => !el.hidden);
-  record(tag + ' anodize color field', anodizeVisible);
-  await clickSel(page, '#next-step');
-  const finishErr = await text(page, '#finish-error');
-  record(tag + ' anodize requires color', /anodize color/i.test(finishErr), finishErr);
-  await clickSel(page, 'input[name="anodizeColor"][value="black"]');
+  await clickSel(page, 'input[name="finish"][value="anodize-clear"]');
   body = await text(page, '#estimate-body');
-  record(tag + ' blast plus black anodize priced', /Bead blast with anodize/.test(body) && /anodize black/.test(body), body.slice(0, 200));
-  await clickSel(page, '#finish-special');
+  record(tag + ' clear anodize priced', /per part/.test(body) && /anodize clear/.test(body), body.slice(0, 160));
+  await clickSel(page, 'input[name="finish"][value="anodize-black"]');
   body = await text(page, '#estimate-body');
-  record(tag + ' special finish routes to hand quote', /hand quote/i.test(body) && /Masking/.test(body), body.slice(0, 160));
-  await clickSel(page, '#finish-special');
-  await clickSel(page, '#finish-blast');
-  await clickSel(page, '#finish-anodize');
+  record(tag + ' black anodize priced', /per part/.test(body) && /anodize black/.test(body), body.slice(0, 160));
+  await clickSel(page, 'input[name="finish"][value="as-machined"]');
   body = await text(page, '#estimate-body');
-  record(tag + ' neither finish restores as-machined price', /per part/.test(body) && !/Bead blast/.test(body), body.slice(0, 80));
+  record(tag + ' as-machined restores base price', /per part/.test(body) && !/Bead blast/.test(body) && !/anodize/.test(body), body.slice(0, 80));
 
   await clickNext(page);
   await clickSel(page, '#addon-dimensional');
   body = await text(page, '#estimate-body');
   let drawingShown = await page.$eval('#drawing-field', (el) => !el.hidden);
-  record(tag + ' dimensional report priced and shows drawing', drawingShown && /per part/.test(body) && /Dimensional report/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
+  record(tag + ' dimensional report priced and shows drawing', drawingShown && /per part/.test(body) && /Dimensional inspection report/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
   await clickSel(page, '#next-step');
   const drawingErr = await text(page, '#drawing-error');
   record(tag + ' drawing required for dimensional report', /drawing PDF/i.test(drawingErr), drawingErr);
@@ -201,18 +198,14 @@ async function runViewport(browser, width, height, tag) {
   await clickSel(page, '#addon-coc');
   drawingShown = await page.$eval('#drawing-field', (el) => !el.hidden);
   body = await text(page, '#estimate-body');
-  record(tag + ' certificate alone needs no drawing', !drawingShown && /Certificate of conformance/.test(body), body.slice(0, 160));
+  record(tag + ' certificate alone needs no drawing', !drawingShown && /Certificate of Conformance/.test(body), body.slice(0, 160));
   await clickSel(page, '#addon-coc');
   await clickSel(page, '#addon-fai');
   body = await text(page, '#estimate-body');
   record(tag + ' FAI priced', /per part/.test(body) && /AS9102/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
-  await clickSel(page, '#addon-100');
-  await clickSel(page, '#addon-cmm');
-  body = await text(page, '#estimate-body');
-  record(tag + ' inspection add-ons together', /100% inspection/.test(body) && /CMM report/.test(body) && /AS9102/.test(body), body.slice(0, 220));
-  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_05_estimate_addons.png');
-  await clickSel(page, '#addon-100');
-  await clickSel(page, '#addon-cmm');
+  const removedAddons = await page.$('#addon-100, #addon-cmm');
+  record(tag + ' removed quality add-ons are gone', !removedAddons);
+  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_03_addons_drawing.png');
   await clickSel(page, '#addon-fai');
   body = await text(page, '#estimate-body');
   record(tag + ' add-ons cleared restores price', /per part/.test(body), body.slice(0, 80));
@@ -272,20 +265,13 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' no POST to the live quote script while ENABLE_SUBMIT false', livePosts.length === 0, livePosts.join(', ') || 'no live posts');
   record(tag + ' pricing requests went to the fake mock', posts.some((url) => url.indexOf('8091') !== -1), posts.slice(0, 3).join(', '));
 
-  // Round part is routed to review even when Milling only is selected.
+  // Round part is routed to review. CNC milling is the only process.
   await reset(page);
   await upload(page, path.join(FIXTURES, 'turned_bushing.step'));
   const bushingEstimate = await text(page, '#estimate-body');
   const bushingMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
   record(tag + ' bushing routed to review', /hand quote/i.test(bushingEstimate) && /This part looks round, so Joel will review the best way to make it and get back to you within one business day\./.test(bushingEstimate), bushingEstimate.slice(0, 220) + ' | ' + bushingMeasures.join(' | '));
   if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_06_bushing_review.png');
-
-  await reset(page);
-  await upload(page, path.join(FIXTURES, 'clock_template.step'));
-  await clickSel(page, 'input[name="process"][value="milling_turning"]');
-  const millTurnEstimate = await text(page, '#estimate-body');
-  record(tag + ' clock milling plus turning skips price', /Milling \+ turning parts are quoted by hand\. We'll get back to you within one business day\./.test(millTurnEstimate) && !/\$[0-9]/.test(millTurnEstimate), millTurnEstimate.slice(0, 200));
-  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_07_milling_turning.png');
 
   // Large part
   await reset(page);

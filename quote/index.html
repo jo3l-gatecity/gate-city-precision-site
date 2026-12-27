@@ -78,12 +78,11 @@
                 <p class="viewer-hint">Drag to orbit · scroll to zoom</p>
               </div>
               <dl class="measure-list" id="measure-list"></dl>
-              <fieldset class="process-pick">
-                <legend>Process</legend>
-                <label class="choice"><input type="radio" name="process" value="milling" checked> Milling only</label>
-                <label class="choice"><input type="radio" name="process" value="milling_turning"> Milling + turning</label>
+              <div class="process-pick">
+                <p class="process-label">CNC milling</p>
+                <p class="help">Turning or lathe work goes through <a href="../index.html?quote=1">Request a Quote</a>.</p>
                 <p class="process-reason" id="process-reason"></p>
-              </fieldset>
+              </div>
             </div>
           </div>
 
@@ -105,31 +104,20 @@
 
               <section class="step-panel" data-step="finish" hidden aria-labelledby="step-finish-title">
                 <h2 id="step-finish-title">Finish</h2>
-                <p class="help">Choose bead blast, anodize, both, or neither. Leave both unchecked for as-machined.</p>
-                <label class="choice"><input type="checkbox" id="finish-blast" name="beadBlast"> Bead blast</label>
-                <label class="choice"><input type="checkbox" id="finish-anodize" name="anodize"> Type II anodize</label>
-                <fieldset class="lead-pick" id="anodize-color-field" hidden>
-                  <legend>Anodize color</legend>
-                  <label class="choice"><input type="radio" name="anodizeColor" value="clear"> Clear</label>
-                  <label class="choice"><input type="radio" name="anodizeColor" value="black"> Black</label>
-                  <label class="choice"><input type="radio" name="anodizeColor" value="blue"> Blue</label>
-                  <label class="choice"><input type="radio" name="anodizeColor" value="red"> Red</label>
-                  <label class="choice"><input type="radio" name="anodizeColor" value="gold"> Gold</label>
-                </fieldset>
-                <label class="choice"><input type="checkbox" id="finish-special" name="finishSpecial"> Masking, plugging, or a special color</label>
-                <p class="help">Masking, plugging, or a special color routes this quote to Joel for a hand quote.</p>
-                <p class="file-error" id="finish-error" role="alert" hidden></p>
+                <label class="choice"><input type="radio" name="finish" value="as-machined" checked> As-machined</label>
+                <label class="choice"><input type="radio" name="finish" value="bead-blast"> Bead blast</label>
+                <label class="choice"><input type="radio" name="finish" value="anodize-clear"> Type II anodize clear</label>
+                <label class="choice"><input type="radio" name="finish" value="anodize-black"> Type II anodize black</label>
+                <p class="help">Need another finish? Use <a href="../index.html?quote=1">Request a Quote</a>.</p>
               </section>
 
               <section class="step-panel" data-step="addons" hidden aria-labelledby="step-addons-title">
                 <h2 id="step-addons-title">Inspection and quality</h2>
-                <p class="help">These are final customer prices. A drawing PDF is required for the dimensional report, 100% inspection, CMM report, and FAI.</p>
-                <label class="choice"><input type="checkbox" id="addon-dimensional" name="dimensionalReport"> Dimensional report, in-house, first piece</label>
-                <label class="choice"><input type="checkbox" id="addon-100" name="inspection100"> 100% inspection</label>
-                <label class="choice"><input type="checkbox" id="addon-cmm" name="cmmReport"> Outside lab or CMM report, only if required</label>
-                <label class="choice"><input type="checkbox" id="addon-fai" name="firstArticle"> AS9102 FAI, outsourced</label>
+                <p class="help">A drawing PDF is required for the dimensional inspection report and the FAI.</p>
+                <label class="choice"><input type="checkbox" id="addon-coc" name="certificateOfConformance"> Certificate of Conformance</label>
+                <label class="choice"><input type="checkbox" id="addon-dimensional" name="dimensionalReport"> Dimensional inspection report (first piece)</label>
+                <label class="choice"><input type="checkbox" id="addon-fai" name="firstArticle"> AS9102 First Article</label>
                 <p class="help">Parts with more than about 60 characteristics are quoted by hand.</p>
-                <label class="choice"><input type="checkbox" id="addon-coc" name="certificateOfConformance"> Certificate of conformance</label>
                 <div class="field" id="drawing-field" hidden>
                   <label for="drawing-file">Drawing PDF</label>
                   <p class="help">Attach a PDF, up to 15 MB.</p>
