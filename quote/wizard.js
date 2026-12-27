@@ -163,7 +163,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
         updateEstimate();
       });
       var span = document.createElement('span');
-      span.textContent = material.quoteOnly ? material.label + ' — quoted by hand' : material.label;
+      span.textContent = material.label;
       label.appendChild(input);
       label.appendChild(span);
       els.materialChoices.appendChild(label);

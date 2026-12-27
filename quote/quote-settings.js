@@ -22,13 +22,13 @@
 
     // Labels only. Prices are not stored in the browser.
     MATERIALS: [
-      { id: 'al-6061', label: '6061 aluminum', quoteOnly: false },
-      { id: 'al-7075', label: '7075 aluminum', quoteOnly: false },
-      { id: 'ss-303', label: '303 stainless', quoteOnly: false },
-      { id: 'ss-304', label: '304 stainless', quoteOnly: false },
-      { id: 'ss-174', label: '17-4 stainless', quoteOnly: false },
-      { id: 'delrin', label: 'Delrin', quoteOnly: false },
-      { id: 'titanium', label: 'Titanium', quoteOnly: false }
+      { id: 'al-6061', label: '6061 aluminum' },
+      { id: 'al-7075', label: '7075 aluminum' },
+      { id: 'ss-303', label: '303 stainless' },
+      { id: 'ss-304', label: '304 stainless' },
+      { id: 'ss-174', label: '17-4 stainless' },
+      { id: 'delrin', label: 'Delrin' },
+      { id: 'titanium', label: 'Titanium' }
     ],
     QUANTITY_BREAKS: [1, 5, 10, 25, 50],
 

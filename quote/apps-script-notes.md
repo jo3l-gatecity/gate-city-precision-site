@@ -27,7 +27,7 @@ To accept the wizard payload without breaking the current popup form:
 - Also accept the flat wizard fields listed in `quote/README.md`, including bounding box, volume, cycle time, add-on booleans, `manualReviewReasons`, and estimate low/high.
 - Keep file `role` so CAD and drawing PDFs can be stored separately.
 - Raise the practical upload size toward 50 MB, knowing Apps Script and Drive have their own limits.
-- If `itarCui` is `yes`, reject CAD storage and tell the customer to use the secure manual path.
+- If `itarCui` is `yes`, leave the CAD file out of storage. The measured numbers can still receive an instant estimate.
 - If a dimensional inspection report or FAI is requested, require the drawing PDF. A certificate of conformance alone does not require a drawing.
 - Store the placeholder estimate as an estimate only. Joel still confirms the final price.
 - Keep returning `{"ok":true}` so the browser client can detect success.

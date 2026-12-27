@@ -7,7 +7,7 @@ This folder is a draft `/quote` page for Gate City Precision. It is not linked f
 - `PRICING_ENDPOINT` is empty in this draft. On the preview and in local development, an empty endpoint shows a clearly labeled fake mock price for every finish and quality add-on. The live domain still shows no price until the private endpoint is set. If the private endpoint is set but down or slow, the page shows no instant price and asks the customer to send the part for review.
 - `quote/mock-pricing.js` and `quote/tests/mock-pricing-server.js` use the same clearly fake numbers. They are not shop prices.
 - The only process is CNC milling. Payload `process` is always `milling`.
-- If the roundness check flags a part, `looks_round` is true and the request goes to a hand quote.
+- Hand review is only for a file that cannot be measured, tight tolerance, a round-looking part, and a part that does not fit the mill envelope. Titanium, quantities of 100 or more, ITAR or CUI, every offered finish, and the quality add-ons still get an instant estimate. An ITAR or CUI answer leaves the CAD file out of the payload and keeps the `itar_cui` flag.
 - Each B-rep face is classed as planar, 2.5D wall, or freeform from its triangle normals. A part counts as 3D surfacing only when freeform area is above 0.5 in² and above 3% of classified face area. Those detection thresholds live in `quote-settings.js`. Surfacing parts still get an instant estimate.
 - Finish choices are as-machined, bead blast, Type II anodize clear, and Type II anodize black.
 - Quality choices are Certificate of Conformance, dimensional inspection report, and AS9102 First Article.

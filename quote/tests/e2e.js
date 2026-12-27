@@ -157,6 +157,8 @@ async function runViewport(browser, width, height, tag) {
   await shot(page, tag + '_02_preview_estimate.png');
 
   // Every material
+  const titaniumLabel = await page.$eval('input[name="material"][value="titanium"] + span', (el) => el.textContent.trim());
+  record(tag + ' titanium label is just Titanium', titaniumLabel === 'Titanium', titaniumLabel);
   const materials = ['al-6061', 'al-7075', 'ss-303', 'ss-304', 'ss-174', 'delrin', 'titanium'];
   const materialPrices = {};
   for (const id of materials) {
