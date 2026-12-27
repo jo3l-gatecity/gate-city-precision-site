@@ -10,7 +10,8 @@ const path = require('path');
 const settings = require('../quote-settings.js');
 
 assert.strictEqual(settings.ENABLE_SUBMIT, false);
-assert.strictEqual(settings.PRICING_ENDPOINT, '');
+assert.ok(settings.PRICING_ENDPOINT.indexOf('https://script.google.com/macros/s/') === 0);
+assert.ok(settings.PRICING_ENDPOINT.indexOf('/exec') !== -1);
 assert.ok(!JSON.stringify(settings).includes('105'));
 assert.ok(!Object.prototype.hasOwnProperty.call(settings, 'MACHINE_RATE_USD_PER_HOUR'));
 

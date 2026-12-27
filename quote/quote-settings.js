@@ -10,10 +10,9 @@
     // Existing homepage quote-form endpoint. This draft does not call it.
     QUOTE_ENDPOINT: 'https://script.google.com/macros/s/AKfycbzC9PCPjM4q3JDPziJKfN7-zIsOvMszSVlNdxtcdDoUCJjSCUSVDAA2MmIEYtbS8gt-/exec',
 
-    // Private pricing web app. Leave empty until Joel deploys it.
-    // While this is empty, the page shows no instant price.
-    PRICING_ENDPOINT: '',
-    PRICING_TIMEOUT_MS: 8000,
+    // Private pricing web app deployed by Joel. The URL exposes no rates.
+    PRICING_ENDPOINT: 'https://script.google.com/macros/s/AKfycbzgkeYKFz0ZkR9TuFE0rMYoQwXvvbKy6jziso5Wdl9rb39V7kY_QumUoxntlOL-g3i93g/exec',
+    PRICING_TIMEOUT_MS: 15000,
     PRICING_DEBOUNCE_MS: 450,
 
     MAX_CAD_BYTES: 50 * 1024 * 1024,

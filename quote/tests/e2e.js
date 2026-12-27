@@ -325,7 +325,20 @@ async function runViewport(browser, width, height, tag) {
   await upload(page, path.join(FIXTURES, 'clock_template.step'));
   await waitEstimate(page);
   const fallback = await text(page, '#estimate-body');
-  record(tag + ' empty pricing endpoint shows labeled fake mock price', /per part/.test(fallback) && /fake mock prices/.test(fallback) && !/Send for review/.test(fallback), fallback.slice(0, 180));
+  record(tag + ' configured endpoint does not show the mock notice', !/fake mock prices/.test(fallback) && !/mock/i.test(fallback), fallback.slice(0, 180));
+  await page.evaluateOnNewDocument(() => {
+    const apply = () => {
+      if (window.GCP_QUOTE_SETTINGS) window.GCP_QUOTE_SETTINGS.PRICING_ENDPOINT = '';
+    };
+    apply();
+    document.addEventListener('DOMContentLoaded', apply);
+  });
+  await page.goto(PAGE, { waitUntil: 'networkidle0' });
+  await page.evaluate(() => { window.GCP_QUOTE_SETTINGS.PRICING_ENDPOINT = ''; });
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  const localhostMock = await text(page, '#estimate-body');
+  record(tag + ' localhost empty endpoint can still use the mock', /per part/.test(localhostMock) && /fake mock prices/.test(localhostMock), localhostMock.slice(0, 180));
   await page.$eval('#next-step', (el) => el.click());
   await page.$eval('#next-step', (el) => el.click());
   for (const finish of ['bead-blast', 'anodize-clear', 'anodize-black']) {

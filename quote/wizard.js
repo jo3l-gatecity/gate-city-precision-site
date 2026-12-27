@@ -234,7 +234,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   function pricingEndpoint() {
     var endpoint = config.PRICING_ENDPOINT || '';
-    if (isPreviewHost() && window.location.search) {
+    var host = window.location.hostname;
+    if ((host === 'localhost' || host === '127.0.0.1') && window.location.search) {
       var params = new URLSearchParams(window.location.search);
       if (params.get('pricing')) endpoint = params.get('pricing');
     }
@@ -254,7 +255,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   }
 
   function loadPreviewMock() {
-    if (!isPreviewHost()) return Promise.resolve(false);
+    var host = window.location.hostname;
+    if (host !== 'localhost' && host !== '127.0.0.1') return Promise.resolve(false);
     if (window.GCP_FAKE_PRICING) return Promise.resolve(true);
     return new Promise(function (resolve) {
       var script = document.createElement('script');
@@ -282,7 +284,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       html += '<p class="price-range">' + money(cur.perPartLow) + ' to ' + money(cur.perPartHigh) + ' per part</p>';
       html += '<p class="price-each">About ' + money(cur.perPart) + ' each · ' + money(cur.orderTotal) + ' for ' + estimate.quantity + '</p>';
       html += '<p class="lead-line">Ships about ' + estimate.leadTimeDays + ' business days after approval.</p>';
-      if (estimate.mock && isPreviewHost()) {
+      if (estimate.mock && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
         html += '<p class="lead-line">Preview is using fake mock prices. These are not shop prices.</p>';
       }
       if (state.measurements && state.measurements.has_3d_surfacing) {
@@ -357,7 +359,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       cycleTimeMin: data.mock ? null : data.cycleTimeMin,
       operationCount: data.mock ? null : data.operationCount,
       setupCount: data.mock ? null : data.setupCount,
-      mock: !!data.mock && isPreviewHost(),
+      mock: !!data.mock && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'),
       breaks: data.breaks || [],
       current: data.manual ? null : {
         perPartLow: data.perPartLow,
@@ -374,7 +376,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var seq = ++estimateSeq;
     var endpoint = pricingEndpoint();
     if (!endpoint) {
-      if (!isPreviewHost()) {
+      var host = window.location.hostname;
+      if (host !== 'localhost' && host !== '127.0.0.1') {
         return Promise.resolve(renderEstimate(fallbackEstimate()));
       }
       return loadPreviewMock().then(function (ready) {

@@ -4,7 +4,7 @@ This folder is a draft `/quote` page for Gate City Precision. It is not linked f
 
 - CAD parsing and the 3D preview run in the browser.
 - The browser sends part measurements and customer choices to `PRICING_ENDPOINT`. It does not contain shop rates, markups, or the pricing formula.
-- `PRICING_ENDPOINT` is empty in this draft. Fake mock prices and the preview notice are used only on localhost, `127.0.0.1`, and `*.apps.grok.bot`. On any other host, including `gatecityprecision.com`, an empty, failed, or slow pricing endpoint shows no price and asks the customer to send the part for review. The customer estimate does not show cycle time, operation count, or other internal calculation details.
+- `PRICING_ENDPOINT` points at the private pricing web app. When that endpoint is set, the page never uses the fake mock and never shows the mock notice. The mock remains only for localhost tests. If the endpoint is empty, failed, or slow, the page shows no price and asks the customer to send the part for review. The customer estimate does not show cycle time, operation count, or other internal calculation details.
 - `quote/mock-pricing.js` and `quote/tests/mock-pricing-server.js` use the same clearly fake numbers. They are not shop prices.
 - The only process is CNC milling. Payload `process` is always `milling`.
 - Hand review is only for a file that cannot be measured, tight tolerance, a round-looking part, and a part that does not fit the mill envelope. Titanium, quantities of 100 or more, ITAR or CUI, every offered finish, and the quality add-ons still get an instant estimate. An ITAR or CUI answer leaves the CAD file out of the payload and keeps the `itar_cui` flag.
@@ -22,7 +22,7 @@ node quote/tests/mock-pricing-server.js
 node quote/tests/pricing.test.js
 ```
 
-For a local preview, open `http://127.0.0.1:8080/quote/`. With `PRICING_ENDPOINT` empty, the page uses the fake mock prices. A localhost `?pricing=` override can still point at the mock server, and that override is ignored on any other host.
+For a local preview against the private pricing endpoint, open `http://127.0.0.1:8080/quote/`. Localhost tests can still pass `?pricing=` to use the mock server. That override is ignored on any other host.
 
 ## Planned quote-sheet columns
 
