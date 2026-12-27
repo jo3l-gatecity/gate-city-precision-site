@@ -189,6 +189,18 @@
   margin-top: 0.15rem;
 }
 
+.breakdown-list {
+  margin: 0.7rem 0 0;
+  padding-left: 1.1rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.process-label {
+  margin: 0;
+  font-weight: 650;
+}
+
 .process-pick,
 .lead-pick,
 .itar-pick {

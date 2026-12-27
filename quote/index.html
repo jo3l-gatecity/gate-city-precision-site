@@ -80,9 +80,9 @@
               <dl class="measure-list" id="measure-list"></dl>
               <fieldset class="process-pick">
                 <legend>Process</legend>
+                <label class="choice"><input type="radio" name="process" value="milling" checked> Milling only</label>
+                <label class="choice"><input type="radio" name="process" value="milling_turning"> Milling + turning</label>
                 <p class="process-reason" id="process-reason"></p>
-                <label><input type="radio" name="process" value="mill"> CNC milling</label>
-                <label><input type="radio" name="process" value="turn"> CNC turning</label>
               </fieldset>
             </div>
           </div>
@@ -114,7 +114,7 @@
 
               <section class="step-panel" data-step="addons" hidden aria-labelledby="step-addons-title">
                 <h2 id="step-addons-title">Optional add-ons</h2>
-                <p class="help">Inspection reports and AS9102 first articles are outsourced. Checking either one routes this request to manual pricing.</p>
+                <p class="help">Inspection reports and AS9102 first articles are outsourced. Placeholder prices and extra lead days are added to the estimate. Attach a drawing PDF when either add-on is checked.</p>
                 <label class="choice"><input type="checkbox" id="addon-inspection" name="inspectionReport"> Inspection report</label>
                 <label class="choice"><input type="checkbox" id="addon-fai" name="firstArticle"> First article (AS9102)</label>
                 <div class="field" id="drawing-field" hidden>

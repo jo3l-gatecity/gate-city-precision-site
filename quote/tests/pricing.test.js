@@ -110,6 +110,18 @@ const large = pricing.estimate({
 assert.strictEqual(large.manual, true);
 assert.ok(large.reasons.some((r) => /work envelope/.test(r)));
 
+const roundOversize = pricing.estimate({
+  measurements: { bboxIn: [22, 22, 4], volumeIn3: 800, surfaceAreaIn2: 900, faceCount: 4 },
+  process: 'mill',
+  materialId: 'al-6061',
+  tolerance: 'standard',
+  finishId: 'as-machined',
+  quantity: 1,
+  leadTime: 'standard'
+}, config);
+assert.strictEqual(roundOversize.manual, true);
+assert.ok(roundOversize.reasons.some((r) => /work envelope/.test(r)));
+
 const inspection = pricing.estimate({
   measurements: clock,
   process: 'mill',
@@ -120,7 +132,36 @@ const inspection = pricing.estimate({
   leadTime: 'rush',
   inspectionReport: true
 }, config);
-assert.strictEqual(inspection.manual, true);
+assert.strictEqual(inspection.manual, false);
+assert.ok(inspection.current.addonCostOrder > 0);
+assert.strictEqual(inspection.leadTimeDays, config.LEAD_TIME_DAYS.rush + config.ADDONS[0].extraLeadDays);
+assert.ok(inspection.current.orderTotal > clockQuote.current.orderTotal);
+
+[1, 10, 50].forEach(function (qty) {
+  const base = pricing.estimate({
+    measurements: clock, process: 'mill', materialId: 'al-6061', tolerance: 'standard',
+    finishId: 'as-machined', quantity: qty, leadTime: 'standard'
+  }, config);
+  const withInspection = pricing.estimate({
+    measurements: clock, process: 'mill', materialId: 'al-6061', tolerance: 'standard',
+    finishId: 'as-machined', quantity: qty, leadTime: 'standard', inspectionReport: true
+  }, config);
+  const withFai = pricing.estimate({
+    measurements: clock, process: 'mill', materialId: 'al-6061', tolerance: 'standard',
+    finishId: 'as-machined', quantity: qty, leadTime: 'standard', firstArticle: true
+  }, config);
+  assert.strictEqual(base.manual, false);
+  assert.strictEqual(withInspection.manual, false);
+  assert.strictEqual(withFai.manual, false);
+  assert.ok(withInspection.current.orderTotal > base.current.orderTotal);
+  assert.ok(withFai.current.orderTotal > base.current.orderTotal);
+  assert.strictEqual(withInspection.leadTimeDays, config.LEAD_TIME_DAYS.standard + config.ADDONS[0].extraLeadDays);
+  assert.strictEqual(withFai.leadTimeDays, config.LEAD_TIME_DAYS.standard + config.ADDONS[1].extraLeadDays);
+});
+
+assert.ok(!config.TURN_ENVELOPE_IN);
+assert.ok(!config.SETUP_HOURS.turn);
+assert.ok(!config.OPERATION_COUNT.turn);
 
 const block = {
   bboxIn: [2, 1.5, 0.5],
@@ -149,7 +190,35 @@ const round = cad.roundPartCheck({
     return verts;
   })()
 });
-assert.strictEqual(round.suggestedProcess, 'turn');
+assert.strictEqual(round.isRound, true);
+assert.strictEqual(round.suggestedProcess, 'mill');
+assert.strictEqual(round.reason, 'This part looks round, so Joel will review the best way to make it and get back to you within one business day.');
+
+const roundQuote = pricing.estimate({
+  measurements: clock,
+  process: 'milling',
+  looksRound: true,
+  materialId: 'al-6061',
+  tolerance: 'standard',
+  finishId: 'as-machined',
+  quantity: 1,
+  leadTime: 'standard'
+}, config);
+assert.strictEqual(roundQuote.manual, true);
+assert.ok(roundQuote.reasons.indexOf('looks_round') !== -1);
+
+const millTurn = pricing.estimate({
+  measurements: clock,
+  process: 'milling_turning',
+  looksRound: false,
+  materialId: 'al-6061',
+  tolerance: 'standard',
+  finishId: 'as-machined',
+  quantity: 1,
+  leadTime: 'standard'
+}, config);
+assert.strictEqual(millTurn.manual, true);
+assert.ok(millTurn.reasons.some(function (r) { return /Milling \+ turning/.test(r); }));
 
 const square = cad.roundPartCheck({
   bboxIn: [3.3, 3.3, 1],

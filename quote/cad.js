@@ -71,7 +71,7 @@
       return {
         isRound: false,
         suggestedProcess: 'mill',
-        reason: 'The bounding box is not round, so milling is the default.'
+        reason: 'Quoted as CNC milling.'
       };
     }
 
@@ -99,11 +99,11 @@
     var isRound = ratio <= 1.12;
     return {
       isRound: isRound,
-      suggestedProcess: isRound ? 'turn' : 'mill',
+      suggestedProcess: 'mill',
       radiusRatio: ratio,
       reason: isRound
-        ? 'Looks like a turned part: the cross-section is round.'
-        : 'Looks like a milled part: the outline is not round.'
+        ? 'This part looks round, so Joel will review the best way to make it and get back to you within one business day.'
+        : 'Milling only keeps the instant estimate.'
     };
   }
 

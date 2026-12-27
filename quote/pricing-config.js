@@ -49,17 +49,15 @@
       perOperation: 10
     },
 
-    // PLACEHOLDER: setup time in hours for each operation.
+    // PLACEHOLDER: setup time in hours for each milling operation.
     SETUP_HOURS: {
-      mill: 0.75,
-      turn: 0.60
+      mill: 0.75
     },
 
     // PLACEHOLDER: typical operation and setup counts.
     // Clock template is a two-operation mill job: back side, then front side.
     OPERATION_COUNT: {
-      mill: 2,
-      turn: 1
+      mill: 2
     },
 
     // PLACEHOLDER: finishing time from surface area and face count.
@@ -110,12 +108,6 @@
     },
 
     // Mill envelope comes from MACHINE_PROFILE travels.
-    // PLACEHOLDER: small lathe envelope used only when the customer picks turning.
-    TURN_ENVELOPE_IN: {
-      diameter: 6.0,
-      length: 12.0
-    },
-
     QUANTITY_BREAKS: [1, 5, 10, 25, 50],
     MAX_INSTANT_QTY: 99, // PLACEHOLDER: 100+ routes to a hand quote
 
@@ -223,6 +215,13 @@
       { id: 'as-machined', label: 'As-machined', addonPerPart: 0, addonFlat: 0 },          // PLACEHOLDER
       { id: 'bead-blast', label: 'Bead blast', addonPerPart: 8, addonFlat: 15 },           // PLACEHOLDER
       { id: 'anodize', label: 'Anodize', addonPerPart: 18, addonFlat: 25 }                 // PLACEHOLDER
+    ],
+
+    // PLACEHOLDER add-on prices. Bob is still working out the real vendor charges.
+    // Outside-services markup is applied on top of these amounts.
+    ADDONS: [
+      { id: 'inspection', label: 'Inspection report', perPart: 12, flatLot: 25, extraLeadDays: 2 },   // PLACEHOLDER
+      { id: 'firstArticle', label: 'AS9102 first article', perPart: 35, flatLot: 75, extraLeadDays: 5 } // PLACEHOLDER
     ],
 
     ANODIZE_COLORS: ['Clear', 'Black', 'Blue', 'Red', 'Gold'] // PLACEHOLDER color list

@@ -118,8 +118,8 @@ async function runViewport(browser, width, height, tag) {
   const measures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
   record(tag + ' clock dimensions', /3\.300/.test(measures[0]) && /1\.000/.test(measures[0]), measures.join(' | '));
   record(tag + ' clock volume', /7\.31/.test(measures[1]), measures[1]);
-  const processMill = await page.$eval('input[name="process"][value="mill"]', (el) => el.checked);
-  record(tag + ' clock suggested milling', processMill);
+  const millingOnly = await page.$eval('input[name="process"][value="milling"]', (el) => el.checked);
+  record(tag + ' clock defaults to milling only', millingOnly);
   const priceText = await text(page, '#estimate-body');
   record(tag + ' clock estimate shown', /per part/.test(priceText) && /cycle time/.test(priceText), priceText.slice(0, 200));
   const disclaimer = await text(page, '.estimate-disclaimer');
@@ -162,7 +162,7 @@ async function runViewport(browser, width, height, tag) {
   await clickSel(page, '#addon-inspection');
   body = await text(page, '#estimate-body');
   let drawingShown = await page.$eval('#drawing-field', (el) => !el.hidden);
-  record(tag + ' inspection routes manual and shows drawing', drawingShown && /Inspection reports/.test(body), body.slice(0, 140));
+  record(tag + ' inspection priced and shows drawing', drawingShown && /per part/.test(body) && /Inspection report/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
   await clickSel(page, '#next-step');
   const drawingErr = await text(page, '#drawing-error');
   record(tag + ' drawing required for inspection', /drawing PDF/i.test(drawingErr), drawingErr);
@@ -177,10 +177,11 @@ async function runViewport(browser, width, height, tag) {
   if (inspectionChecked) await clickSel(page, '#addon-inspection');
   await clickSel(page, '#addon-fai');
   body = await text(page, '#estimate-body');
-  record(tag + ' FAI only manual', /AS9102/.test(body), body.slice(0, 140));
+  record(tag + ' FAI only priced', /per part/.test(body) && /AS9102/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
   await clickSel(page, '#addon-inspection');
   body = await text(page, '#estimate-body');
-  record(tag + ' inspection and FAI together', /Inspection reports/.test(body) && /AS9102/.test(body), body.slice(0, 160));
+  record(tag + ' inspection and FAI together', /per part/.test(body) && /Inspection report/.test(body) && /AS9102/.test(body) && !/hand quote/i.test(body), body.slice(0, 200));
+  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_05_estimate_addons.png');
   await clickSel(page, '#addon-inspection');
   await clickSel(page, '#addon-fai');
   body = await text(page, '#estimate-body');
@@ -234,19 +235,25 @@ async function runViewport(browser, width, height, tag) {
   const payload = await text(page, '#payload-view');
   record(tag + ' dry-run confirmation', /instant-quote-wizard-draft/.test(payload) && /"dryRun": true/.test(payload) && /"enableSubmit": false/.test(payload), payload.slice(0, 120));
   record(tag + ' payload has contact', /buyer@example.com/.test(payload) && /Test Buyer/.test(payload));
-  record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"roundPart":/.test(payload) && /"estimatedCycleTimeMin":/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload), payload.slice(0, 200));
+  record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin":/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload), payload.slice(0, 200));
   await shot(page, tag + '_04_dry_run.png');
 
   record(tag + ' no POST while ENABLE_SUBMIT false', posts.length === 0, posts.join(', ') || 'no posts');
 
-  // Turned part
+  // Round part is routed to review even when Milling only is selected.
   await reset(page);
   await upload(page, path.join(FIXTURES, 'turned_bushing.step'));
-  const turnChecked = await page.$eval('input[name="process"][value="turn"]', (el) => el.checked);
-  const turnMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
-  record(tag + ' bushing suggested turning', turnChecked, turnMeasures.join(' | '));
-  await clickSel(page, 'input[name="process"][value="mill"]');
-  record(tag + ' customer can change process', await page.$eval('input[name="process"][value="mill"]', (el) => el.checked));
+  const bushingEstimate = await text(page, '#estimate-body');
+  const bushingMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
+  record(tag + ' bushing routed to review', /hand quote/i.test(bushingEstimate) && /This part looks round, so Joel will review the best way to make it and get back to you within one business day\./.test(bushingEstimate), bushingEstimate.slice(0, 220) + ' | ' + bushingMeasures.join(' | '));
+  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_06_bushing_review.png');
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await clickSel(page, 'input[name="process"][value="milling_turning"]');
+  const millTurnEstimate = await text(page, '#estimate-body');
+  record(tag + ' clock milling plus turning skips price', /Milling \+ turning parts are quoted by hand\. We'll get back to you within one business day\./.test(millTurnEstimate) && !/\$[0-9]/.test(millTurnEstimate), millTurnEstimate.slice(0, 200));
+  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_07_milling_turning.png');
 
   // Large part
   await reset(page);

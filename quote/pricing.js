@@ -17,22 +17,6 @@
   function fitsEnvelope(measurements, process, config) {
     if (!measurements || !measurements.bboxIn) return { fits: false, reason: 'No measurements' };
     var bbox = measurements.bboxIn.slice().sort(function (a, b) { return b - a; });
-    if (process === 'turn') {
-      var env = config.TURN_ENVELOPE_IN;
-      var diameter = Math.max(measurements.bboxIn[0], measurements.bboxIn[1], measurements.bboxIn[2]);
-      // Turning stock: the two smaller bbox sides set the diameter, the longest is the length.
-      var dims = measurements.bboxIn.slice().sort(function (a, b) { return a - b; });
-      diameter = dims[1];
-      var length = dims[2];
-      if (diameter > env.diameter + 1e-6 || length > env.length + 1e-6) {
-        return {
-          fits: false,
-          reason: 'Part is larger than the placeholder turning envelope (' +
-            env.diameter.toFixed(2) + ' in diameter × ' + env.length.toFixed(2) + ' in long).'
-        };
-      }
-      return { fits: true };
-    }
     var machine = config.MACHINE_PROFILE;
     var millDims = [machine.travelXIn, machine.travelYIn, machine.travelZIn].sort(function (a, b) { return b - a; });
     if (bbox[0] > millDims[0] + 1e-6 || bbox[1] > millDims[1] + 1e-6 || bbox[2] > millDims[2] + 1e-6) {
@@ -63,17 +47,17 @@
     if (input.tolerance === 'tight') {
       reasons.push('Tolerances tighter than ±0.005 in need a manual review.');
     }
-    if (input.inspectionReport) {
-      reasons.push('Inspection reports are outsourced and priced by hand.');
+    if (input.looksRound) {
+      reasons.push('looks_round');
     }
-    if (input.firstArticle) {
-      reasons.push('AS9102 first article inspection is outsourced and priced by hand.');
+    if (input.process === 'milling_turning') {
+      reasons.push('Milling + turning parts are quoted by hand. We\'ll get back to you within one business day.');
     }
     if (input.quantity >= 100) {
       reasons.push('Quantities of 100 or more are quoted by hand.');
     }
-    if (measurements && input.process) {
-      var fit = fitsEnvelope(measurements, input.process, config);
+    if (measurements) {
+      var fit = fitsEnvelope(measurements, 'mill', config);
       if (!fit.fits) reasons.push(fit.reason);
     }
     return reasons;
@@ -102,9 +86,28 @@
     };
   }
 
+  function addonById(config, id) {
+    return findById(config.ADDONS, id);
+  }
+
+  function selectedAddons(options, config) {
+    var selected = [];
+    if (options.inspectionReport) selected.push(addonById(config, 'inspection'));
+    if (options.firstArticle) selected.push(addonById(config, 'firstArticle'));
+    return selected.filter(Boolean);
+  }
+
+  function leadTimeDays(options, config) {
+    var days = options.leadTime === 'rush' ? config.LEAD_TIME_DAYS.rush : config.LEAD_TIME_DAYS.standard;
+    selectedAddons(options, config).forEach(function (addon) {
+      days += addon.extraLeadDays;
+    });
+    return days;
+  }
+
   function nonCutMinutes(measurements, process, config) {
     var machine = config.MACHINE_PROFILE;
-    var operationCount = config.OPERATION_COUNT[process] || 1;
+    var operationCount = config.OPERATION_COUNT.mill || 1;
     var toolChanges = operationCount * machine.toolsPerOperation;
     var toolChangeMin = toolChanges * machine.toolChangeTimeSec / 60;
     var rapidIpm = Math.min(machine.rapidXIpm, machine.rapidYIpm, machine.rapidZIpm);
@@ -129,7 +132,7 @@
   function priceForQuantity(measurements, options, quantity, config) {
     var material = findById(config.MATERIALS, options.materialId);
     var finish = findById(config.FINISHES, options.finishId) || config.FINISHES[0];
-    var process = options.process === 'turn' ? 'turn' : 'mill';
+    var process = 'mill';
     var allowance = config.STOCK_ALLOWANCE_IN;
     var stock = stockFromBbox(measurements.bboxIn, allowance);
     var stockVolume = stock.x * stock.y * stock.z;
@@ -144,7 +147,7 @@
     var extras = nonCutMinutes(measurements, process, config);
     var machiningHours = cutHours + finishingHours + (extras.toolChangeMin + extras.rapidMin) / 60;
     var machiningCost = machiningHours * config.MACHINE_RATE_USD_PER_HOUR;
-    var operationCount = config.OPERATION_COUNT[process] || 1;
+    var operationCount = config.OPERATION_COUNT.mill || 1;
     var setupCount = operationCount;
     var setupHours = config.SETUP_HOURS[process] * setupCount;
     var setupCost = setupHours * config.SETUP_RATE_USD_PER_HOUR;
@@ -159,16 +162,28 @@
     var finishVendorCost = finish.addonPerPart * quantity + finish.addonFlat;
     var finishCostOrder = finishVendorCost * (1 + config.OUTSIDE_SERVICES_MARKUP);
     var finishCost = finishCostOrder / quantity;
+    var addonLines = selectedAddons(options, config).map(function (addon) {
+      var vendor = addon.perPart * quantity + addon.flatLot;
+      var marked = vendor * (1 + config.OUTSIDE_SERVICES_MARKUP);
+      return {
+        id: addon.id,
+        label: addon.label,
+        vendorCost: vendor,
+        markedCost: marked,
+        extraLeadDays: addon.extraLeadDays
+      };
+    });
+    var addonCostOrder = addonLines.reduce(function (sum, line) { return sum + line.markedCost; }, 0);
     var billableHours = machiningHours * quantity + setupHours + programmingHours;
     var toolingCost = billableHours * config.TOOLING_ALLOWANCE_USD_PER_HOUR;
     var toleranceMultiplier = config.TOLERANCE_MULTIPLIER[options.tolerance] || 1;
     var rushMultiplier = options.leadTime === 'rush' ? config.RUSH_MULTIPLIER : 1;
     var costFloor = Math.max(
       config.MINIMUM_ORDER_USD,
-      (machiningCost + materialCost) * quantity + setupCost + programmingCost + toolingCost + finishCostOrder
+      (machiningCost + materialCost) * quantity + setupCost + programmingCost + toolingCost + finishCostOrder + addonCostOrder
     );
     var orderBeforeDiscount =
-      ((materialCost + machiningCost) * quantity + setupCost + programmingCost + toolingCost + finishCostOrder) *
+      ((materialCost + machiningCost) * quantity + setupCost + programmingCost + toolingCost + finishCostOrder + addonCostOrder) *
       toleranceMultiplier *
       rushMultiplier;
     var discount = Math.max(0, config.DISCOUNT || 0);
@@ -209,7 +224,10 @@
       finishVendorCost: finishVendorCost,
       finishCost: finishCost,
       finishCostOrder: finishCostOrder,
+      addonLines: addonLines,
+      addonCostOrder: addonCostOrder,
       outsideServicesMarkup: config.OUTSIDE_SERVICES_MARKUP,
+      leadTimeDays: leadTimeDays(options, config),
       toleranceMultiplier: toleranceMultiplier,
       rushMultiplier: rushMultiplier,
       discount: discount,
@@ -234,7 +252,7 @@
       manual: reasons.length > 0,
       reasons: reasons,
       quantity: quantity,
-      leadTimeDays: input.leadTime === 'rush' ? config.LEAD_TIME_DAYS.rush : config.LEAD_TIME_DAYS.standard,
+      leadTimeDays: leadTimeDays(input, config),
       breaks: []
     };
     if (input.measurements && !input.parseFailed && input.materialId) {
@@ -271,6 +289,7 @@
     fitsEnvelope: fitsEnvelope,
     stockFromBbox: stockFromBbox,
     deriveCut: deriveCut,
+    leadTimeDays: leadTimeDays,
     money: money
   };
 

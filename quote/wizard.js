@@ -24,9 +24,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     parseFailed: false,
     parseError: '',
     measurements: null,
-    process: 'mill',
-    suggestedProcess: 'mill',
-    roundPart: false,
+    process: 'milling',
+    looksRound: false,
     materialId: 'al-6061',
     tolerance: 'standard',
     finishId: 'as-machined',
@@ -111,6 +110,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       measurements: state.measurements,
       parseFailed: state.parseFailed,
       process: state.process,
+      looksRound: state.looksRound,
       materialId: state.materialId,
       tolerance: state.tolerance,
       finishId: state.finishId,
@@ -236,11 +236,19 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var estimate = pricing.estimate(currentOptions(), config);
     var html = '';
     if (estimate.manual) {
-      html += '<div class="manual-box"><strong>This part needs a hand quote</strong><ul>';
-      estimate.reasons.forEach(function (reason) {
-        html += '<li>' + reason + '</li>';
-      });
-      html += '</ul></div>';
+      var millingTurningOnly = state.process === 'milling_turning' && estimate.reasons.length === 1;
+      if (millingTurningOnly) {
+        html += '<div class="manual-box"><p>Milling + turning parts are quoted by hand. We\'ll get back to you within one business day.</p></div>';
+      } else {
+        html += '<div class="manual-box"><strong>This part needs a hand quote</strong><ul>';
+        estimate.reasons.forEach(function (reason) {
+          var text = reason === 'looks_round'
+            ? 'This part looks round, so Joel will review the best way to make it and get back to you within one business day.'
+            : reason;
+          html += '<li>' + text + '</li>';
+        });
+        html += '</ul></div>';
+      }
     } else if (estimate.current) {
       var cur = estimate.current;
       html += '<p class="price-range">' + money(cur.perPartLow) + ' to ' + money(cur.perPartHigh) + ' per part</p>';
@@ -249,6 +257,14 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       if (estimate.cycleTimeMin) {
         html += '<p class="lead-line">Placeholder cycle time: ' + estimate.cycleTimeMin.toFixed(1) + ' min across ' + estimate.operationCount + ' operations.</p>';
       }
+      html += '<ul class="breakdown-list">';
+      if (cur.finishCostOrder) {
+        html += '<li>Finish: ' + money(cur.finishCostOrder) + ' including outside-services markup</li>';
+      }
+      (cur.addonLines || []).forEach(function (line) {
+        html += '<li>' + line.label + ': ' + money(line.markedCost) + ' including outside-services markup, +' + line.extraLeadDays + ' days</li>';
+      });
+      html += '</ul>';
       html += '<table class="break-table"><thead><tr><th>Qty</th><th>Each</th><th>Total</th></tr></thead><tbody>';
       estimate.breaks.forEach(function (row) {
         html += '<tr><td>' + row.quantity + '</td><td>' + money(row.perPart) + '</td><td>' + money(row.orderTotal) + '</td></tr>';
@@ -517,11 +533,13 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       state.parseFailed = false;
       state.parseError = '';
       state.measurements = measurements;
-      state.suggestedProcess = suggestion.suggestedProcess;
-      state.roundPart = !!suggestion.isRound;
-      state.process = suggestion.suggestedProcess;
-      document.querySelector('input[name="process"][value="' + state.process + '"]').checked = true;
-      els.processReason.textContent = suggestion.reason;
+      state.looksRound = !!suggestion.isRound;
+      state.process = 'milling';
+      var millingChoice = document.querySelector('input[name="process"][value="milling"]');
+      if (millingChoice) millingChoice.checked = true;
+      els.processReason.textContent = suggestion.isRound
+        ? 'This part looks round, so Joel will review the best way to make it and get back to you within one business day.'
+        : '';
       els.fileLabel.textContent = file.name;
       renderMeasures();
       showMeshes(result.meshes, measurements);
@@ -535,7 +553,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       state.parseFailed = true;
       state.parseError = err && err.message ? err.message : 'The CAD file could not be opened.';
       state.measurements = null;
-      state.roundPart = false;
+      state.looksRound = false;
       els.fileLabel.textContent = file.name;
       renderMeasures();
       clearViewer();
@@ -592,9 +610,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       volumeIn3: state.measurements ? Number(state.measurements.volumeIn3.toFixed(4)) : null,
       surfaceAreaIn2: state.measurements ? Number(state.measurements.surfaceAreaIn2.toFixed(4)) : null,
       faceCount: state.measurements ? state.measurements.faceCount : null,
-      roundPart: !!state.roundPart,
+      looks_round: !!state.looksRound,
       process: state.process,
-      suggestedProcess: state.suggestedProcess,
       estimatedOperationCount: estimate.operationCount || null,
       estimatedSetupCount: estimate.setupCount || null,
       estimatedCycleTimeMin: estimate.cycleTimeMin == null ? null : Number(estimate.cycleTimeMin.toFixed(2)),
@@ -614,7 +631,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       estimateHighUsd: current ? current.perPartHigh : null,
       estimateEachUsd: current ? current.perPart : null,
       estimateOrderUsd: current ? current.orderTotal : null,
-      description: (state.file ? state.file.name : 'CAD file') + ' · ' + (state.process === 'turn' ? 'turning' : 'milling'),
+      description: (state.file ? state.file.name : 'CAD file') + ' · milling',
       delivery: state.leadTime === 'rush' ? 'Rush' : 'Standard lead time',
       deliveryDate: '',
       website: '',
@@ -713,6 +730,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       state.firstArticle = false;
       state.quantity = 1;
       state.leadTime = 'standard';
+      state.process = 'milling';
       resetToUpload();
       renderChoices();
     });
