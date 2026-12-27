@@ -3,9 +3,12 @@
 
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const puppeteer = require('/tmp/quote-e2e/node_modules/puppeteer-core');
 
-const BASE = process.env.QUOTE_URL || 'http://127.0.0.1:8080/quote/';
+const MOCK = process.env.MOCK_PRICING_URL || 'http://127.0.0.1:8091/';
+const PAGE = process.env.QUOTE_URL || 'http://127.0.0.1:8080/quote/';
+const BASE = PAGE + (PAGE.indexOf('?') === -1 ? '?' : '&') + 'pricing=' + encodeURIComponent(MOCK);
 const FIXTURES = '/workspace/test-fixtures';
 const ARTIFACTS = '/opt/cursor/artifacts';
 const CHROME = '/usr/bin/google-chrome';
@@ -32,7 +35,17 @@ async function upload(page, filePath) {
   }, { timeout: 30000 });
 }
 
+async function waitEstimate(page) {
+  await page.waitForFunction(() => {
+    const wizard = document.getElementById('wizard-stage');
+    if (!wizard || wizard.hidden) return true;
+    const body = document.getElementById('estimate-body');
+    return body && body.textContent && !/Calculating estimate/.test(body.textContent);
+  }, { timeout: 15000 });
+}
+
 async function text(page, selector) {
+  if (selector === '#estimate-body') await waitEstimate(page);
   return page.$eval(selector, (el) => el.textContent.trim());
 }
 
@@ -255,7 +268,9 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin":/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload), payload.slice(0, 200));
   await shot(page, tag + '_04_dry_run.png');
 
-  record(tag + ' no POST while ENABLE_SUBMIT false', posts.length === 0, posts.join(', ') || 'no posts');
+  const livePosts = posts.filter((url) => /script\.google\.com/.test(url));
+  record(tag + ' no POST to the live quote script while ENABLE_SUBMIT false', livePosts.length === 0, livePosts.join(', ') || 'no live posts');
+  record(tag + ' pricing requests went to the fake mock', posts.some((url) => url.indexOf('8091') !== -1), posts.slice(0, 3).join(', '));
 
   // Round part is routed to review even when Milling only is selected.
   await reset(page);
@@ -285,11 +300,33 @@ async function runViewport(browser, width, height, tag) {
   const igesMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
   record(tag + ' IGES block parses', /2\.000/.test(igesMeasures[0]) && /1\.500/.test(igesMeasures[0]), igesMeasures.join(' | '));
 
+  await reset(page);
+  await page.goto(PAGE, { waitUntil: 'networkidle0' });
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  const fallback = await text(page, '#estimate-body');
+  record(tag + ' unset pricing endpoint falls back with no price', /Send for review/.test(fallback) && !/\$[0-9]/.test(fallback), fallback.slice(0, 180));
+
   await page.close();
 }
 
 (async () => {
   fs.mkdirSync(ARTIFACTS, { recursive: true });
+  const mock = spawn(process.execPath, [path.join(__dirname, 'mock-pricing-server.js')], {
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  await new Promise((resolve, reject) => {
+    const started = Date.now();
+    mock.stdout.on('data', () => resolve());
+    mock.on('error', reject);
+    const timer = setInterval(() => {
+      if (Date.now() - started > 4000) {
+        clearInterval(timer);
+        reject(new Error('fake mock did not start'));
+      }
+    }, 50);
+    mock.stdout.on('data', () => clearInterval(timer));
+  });
   const browser = await puppeteer.launch({
     executablePath: CHROME,
     headless: 'new',
@@ -300,6 +337,7 @@ async function runViewport(browser, width, height, tag) {
     await runViewport(browser, 390, 844, 'mobile');
   } finally {
     await browser.close();
+    mock.kill();
   }
   const failed = results.filter((r) => !r.ok);
   fs.writeFileSync('/tmp/quote-e2e-results.json', JSON.stringify({ results, failed: failed.length }, null, 2));

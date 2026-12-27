@@ -4,9 +4,18 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 (function () {
   'use strict';
 
-  var config = window.GCP_QUOTE_CONFIG;
-  var pricing = window.GCPPricing;
+  var config = window.GCP_QUOTE_SETTINGS;
   var cad = window.GCPCad;
+  var estimateTimer = null;
+  var estimateSeq = 0;
+  var lastEstimate = {
+    manual: true,
+    reasons: [],
+    messages: [],
+    quantity: 1,
+    current: null,
+    breaks: []
+  };
 
   var STEPS = ['material', 'tolerance', 'finish', 'addons', 'quantity', 'contact'];
   var STEP_LABELS = {
@@ -220,19 +229,41 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     });
   }
 
-  function updateEstimate() {
-    var estimate = pricing.estimate(currentOptions(), config);
+  function pricingEndpoint() {
+    var endpoint = config.PRICING_ENDPOINT || '';
+    var host = window.location.hostname;
+    if ((host === 'localhost' || host === '127.0.0.1') && window.location.search) {
+      var params = new URLSearchParams(window.location.search);
+      if (params.get('pricing')) endpoint = params.get('pricing');
+    }
+    return endpoint;
+  }
+
+  function fallbackEstimate(message) {
+    return {
+      manual: true,
+      unavailable: true,
+      reasons: ['pricing_unavailable'],
+      messages: [message || 'Instant estimate is unavailable. Send the part for review and Joel will reply within one business day.'],
+      quantity: state.quantity,
+      current: null,
+      breaks: []
+    };
+  }
+
+  function renderEstimate(estimate) {
+    lastEstimate = estimate;
     var html = '';
-    if (estimate.manual) {
-      var millingTurningOnly = state.process === 'milling_turning' && estimate.reasons.length === 1;
+    if (estimate.calculating) {
+      html += '<p class="calculating">Calculating estimate…</p>';
+    } else if (estimate.manual) {
+      var messages = estimate.messages && estimate.messages.length ? estimate.messages : estimate.reasons;
+      var millingTurningOnly = state.process === 'milling_turning' && estimate.reasons.length === 1 && estimate.reasons[0] === 'milling_turning';
       if (millingTurningOnly) {
         html += '<div class="manual-box"><p>Milling + turning parts are quoted by hand. We\'ll get back to you within one business day.</p></div>';
       } else {
-        html += '<div class="manual-box"><strong>This part needs a hand quote</strong><ul>';
-        estimate.reasons.forEach(function (reason) {
-          var text = reason === 'looks_round'
-            ? 'This part looks round, so Joel will review the best way to make it and get back to you within one business day.'
-            : reason;
+        html += '<div class="manual-box"><strong>' + (estimate.unavailable ? 'Send for review' : 'This part needs a hand quote') + '</strong><ul>';
+        messages.forEach(function (text) {
           html += '<li>' + text + '</li>';
         });
         html += '</ul></div>';
@@ -242,8 +273,11 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       html += '<p class="price-range">' + money(cur.perPartLow) + ' to ' + money(cur.perPartHigh) + ' per part</p>';
       html += '<p class="price-each">About ' + money(cur.perPart) + ' each · ' + money(cur.orderTotal) + ' for ' + estimate.quantity + '</p>';
       html += '<p class="lead-line">Ships about ' + estimate.leadTimeDays + ' business days after approval.</p>';
+      if (estimate.mock) {
+        html += '<p class="lead-line">Local preview is using fake mock prices.</p>';
+      }
       if (estimate.cycleTimeMin) {
-        html += '<p class="lead-line">Placeholder cycle time: ' + estimate.cycleTimeMin.toFixed(1) + ' min across ' + estimate.operationCount + ' operations.</p>';
+        html += '<p class="lead-line">Estimated cycle time: ' + Number(estimate.cycleTimeMin).toFixed(1) + ' min across ' + estimate.operationCount + ' operations.</p>';
       }
       html += '<ul class="breakdown-list">';
       (cur.finishLines || []).forEach(function (line) {
@@ -264,6 +298,119 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     els.estimateBody.innerHTML = html;
     renderQtyPressed();
     return estimate;
+  }
+
+  function pricingRequestBody() {
+    var options = currentOptions();
+    return {
+      measurements: options.measurements ? {
+        bboxIn: options.measurements.bboxIn,
+        volumeIn3: options.measurements.volumeIn3,
+        surfaceAreaIn2: options.measurements.surfaceAreaIn2,
+        faceCount: options.measurements.faceCount
+      } : null,
+      parseFailed: !!options.parseFailed,
+      looksRound: !!options.looksRound,
+      looks_round: !!options.looksRound,
+      process: options.process,
+      materialId: options.materialId,
+      tolerance: options.tolerance,
+      beadBlast: !!options.beadBlast,
+      anodize: !!options.anodize,
+      anodizeColor: options.anodizeColor || '',
+      finishSpecial: !!options.finishSpecial,
+      dimensionalReport: !!options.dimensionalReport,
+      inspection100: !!options.inspection100,
+      cmmReport: !!options.cmmReport,
+      firstArticle: !!options.firstArticle,
+      certificateOfConformance: !!options.certificateOfConformance,
+      quantity: options.quantity,
+      leadTime: options.leadTime,
+      itarCui: options.itarCui || ''
+    };
+  }
+
+  function normalizePricingResponse(data) {
+    if (!data || data.ok === false) {
+      return fallbackEstimate(data && data.messages && data.messages[0]);
+    }
+    return {
+      manual: !!data.manual,
+      reasons: data.reasons || [],
+      messages: data.messages || [],
+      quantity: data.quantity || state.quantity,
+      leadTimeDays: data.leadTimeDays,
+      cycleTimeMin: data.cycleTimeMin,
+      operationCount: data.operationCount,
+      setupCount: data.setupCount,
+      mock: !!data.mock,
+      breaks: data.breaks || [],
+      current: data.manual ? null : {
+        perPartLow: data.perPartLow,
+        perPartHigh: data.perPartHigh,
+        perPart: data.perPart,
+        orderTotal: data.orderTotal,
+        finishLines: data.finishLines || [],
+        addonLines: data.addonLines || []
+      }
+    };
+  }
+
+  function requestEstimate() {
+    var seq = ++estimateSeq;
+    var endpoint = pricingEndpoint();
+    if (!endpoint) {
+      return Promise.resolve(renderEstimate(fallbackEstimate()));
+    }
+    if (state.anodize && !state.anodizeColor) {
+      return Promise.resolve(renderEstimate({
+        manual: true,
+        reasons: ['anodize_color'],
+        messages: ['Choose an anodize color to see an estimate.'],
+        quantity: state.quantity,
+        current: null,
+        breaks: []
+      }));
+    }
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = setTimeout(function () {
+      if (controller) controller.abort();
+    }, config.PRICING_TIMEOUT_MS || 8000);
+    return fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(pricingRequestBody()),
+      signal: controller ? controller.signal : undefined
+    }).then(function (response) {
+      if (!response.ok) throw new Error('Pricing request failed');
+      return response.json();
+    }).then(function (data) {
+      if (seq !== estimateSeq) return lastEstimate;
+      return renderEstimate(normalizePricingResponse(data));
+    }).catch(function () {
+      if (seq !== estimateSeq) return lastEstimate;
+      return renderEstimate(fallbackEstimate());
+    }).then(function (estimate) {
+      clearTimeout(timer);
+      return estimate;
+    });
+  }
+
+  function updateEstimate() {
+    renderEstimate({ calculating: true, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
+    if (estimateTimer) clearTimeout(estimateTimer);
+    estimateTimer = setTimeout(function () {
+      requestEstimate();
+    }, config.PRICING_DEBOUNCE_MS || 450);
+    return lastEstimate;
+  }
+
+  function waitForEstimate() {
+    if (estimateTimer) {
+      clearTimeout(estimateTimer);
+      estimateTimer = null;
+    }
+    return requestEstimate();
   }
 
   function goToStep(index) {
@@ -681,7 +828,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       setError(els.drawingError, 'Attach a drawing PDF for the dimensional report, 100% inspection, CMM report, or FAI.');
       return;
     }
-    var estimate = updateEstimate();
+    var estimate = await waitForEstimate();
     var payload = buildPayload(estimate);
 
     // Hard stop: this draft must never post to the live Apps Script endpoint.

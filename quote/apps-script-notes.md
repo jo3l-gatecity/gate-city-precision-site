@@ -15,7 +15,9 @@ The Apps Script source is not in this repository. From the live form, the script
 5. Emails the request to `joel@gatecityprecision.com`.
 6. Returns JSON with `ok: true` on success.
 
-This draft does **not** call that endpoint. `ENABLE_SUBMIT` is `false` in `quote/pricing-config.js`.
+This draft does **not** call that endpoint. `ENABLE_SUBMIT` is `false` in `quote/quote-settings.js`.
+
+Pricing is a separate private Apps Script web app. That script and its Sheet are not in this repository. The existing quote-form script stays unchanged.
 
 ## What the Apps Script side would need later
 
