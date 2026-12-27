@@ -1,0 +1,281 @@
+/* Instant-quote pricing. All rates come from pricing-config.js. */
+
+(function (root) {
+  'use strict';
+
+  function money(n) {
+    return Math.round((n + Number.EPSILON) * 100) / 100;
+  }
+
+  function findById(list, id) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i];
+    }
+    return null;
+  }
+
+  function fitsEnvelope(measurements, process, config) {
+    if (!measurements || !measurements.bboxIn) return { fits: false, reason: 'No measurements' };
+    var bbox = measurements.bboxIn.slice().sort(function (a, b) { return b - a; });
+    if (process === 'turn') {
+      var env = config.TURN_ENVELOPE_IN;
+      var diameter = Math.max(measurements.bboxIn[0], measurements.bboxIn[1], measurements.bboxIn[2]);
+      // Turning stock: the two smaller bbox sides set the diameter, the longest is the length.
+      var dims = measurements.bboxIn.slice().sort(function (a, b) { return a - b; });
+      diameter = dims[1];
+      var length = dims[2];
+      if (diameter > env.diameter + 1e-6 || length > env.length + 1e-6) {
+        return {
+          fits: false,
+          reason: 'Part is larger than the placeholder turning envelope (' +
+            env.diameter.toFixed(2) + ' in diameter × ' + env.length.toFixed(2) + ' in long).'
+        };
+      }
+      return { fits: true };
+    }
+    var machine = config.MACHINE_PROFILE;
+    var millDims = [machine.travelXIn, machine.travelYIn, machine.travelZIn].sort(function (a, b) { return b - a; });
+    if (bbox[0] > millDims[0] + 1e-6 || bbox[1] > millDims[1] + 1e-6 || bbox[2] > millDims[2] + 1e-6) {
+      return {
+        fits: false,
+        reason: 'Part is larger than the placeholder ' + machine.modelClass +
+          ' work envelope (' + machine.travelXIn + ' × ' + machine.travelYIn + ' × ' + machine.travelZIn + ' in).'
+      };
+    }
+    return { fits: true };
+  }
+
+  function manualReasons(input, config) {
+    var reasons = [];
+    var measurements = input.measurements;
+    if (input.parseFailed) {
+      reasons.push('The CAD file could not be opened, so this part needs a hand quote.');
+    }
+    if (input.itarCui === 'yes') {
+      reasons.push('ITAR or CUI parts are quoted manually through a secure process. Do not upload controlled CAD here.');
+    }
+    if (input.materialId) {
+      var material = findById(config.MATERIALS, input.materialId);
+      if (material && material.quoteOnly) {
+        reasons.push(material.label + ' is quote-only in this draft.');
+      }
+    }
+    if (input.tolerance === 'tight') {
+      reasons.push('Tolerances tighter than ±0.005 in need a manual review.');
+    }
+    if (input.inspectionReport) {
+      reasons.push('Inspection reports are outsourced and priced by hand.');
+    }
+    if (input.firstArticle) {
+      reasons.push('AS9102 first article inspection is outsourced and priced by hand.');
+    }
+    if (input.quantity >= 100) {
+      reasons.push('Quantities of 100 or more are quoted by hand.');
+    }
+    if (measurements && input.process) {
+      var fit = fitsEnvelope(measurements, input.process, config);
+      if (!fit.fits) reasons.push(fit.reason);
+    }
+    return reasons;
+  }
+
+  function deriveCut(material, machine) {
+    var rpmFromSpeed = material.surfaceSpeedSfm * 12 / (Math.PI * material.toolDiameterIn);
+    var rpm = Math.min(machine.maxSpindleRpm, rpmFromSpeed);
+    var feedFromChip = rpm * material.flutes * material.chipLoadIn;
+    var feedIpm = Math.min(machine.maxCuttingFeedIpm, feedFromChip);
+    var radialWidthIn = material.toolDiameterIn * material.radialStepover;
+    var geometricMrr = radialWidthIn * material.axialDepthIn * feedIpm;
+    var powerMrr = machine.spindlePowerHp * material.mrrIn3PerMinPerHp;
+    var cappedMrr = Math.min(geometricMrr, powerMrr);
+    var effectiveMrrIn3PerMin = cappedMrr * machine.cutEfficiency;
+    return {
+      rpm: rpm,
+      rpmLimitedBySpindle: rpmFromSpeed > machine.maxSpindleRpm + 1e-9,
+      feedIpm: feedIpm,
+      feedLimitedByMachine: feedFromChip > machine.maxCuttingFeedIpm + 1e-9,
+      geometricMrrIn3PerMin: geometricMrr,
+      powerMrrIn3PerMin: powerMrr,
+      cappedMrrIn3PerMin: cappedMrr,
+      effectiveMrrIn3PerMin: effectiveMrrIn3PerMin,
+      removalRateIn3PerHour: effectiveMrrIn3PerMin * 60
+    };
+  }
+
+  function nonCutMinutes(measurements, process, config) {
+    var machine = config.MACHINE_PROFILE;
+    var operationCount = config.OPERATION_COUNT[process] || 1;
+    var toolChanges = operationCount * machine.toolsPerOperation;
+    var toolChangeMin = toolChanges * machine.toolChangeTimeSec / 60;
+    var rapidIpm = Math.min(machine.rapidXIpm, machine.rapidYIpm, machine.rapidZIpm);
+    var rapidDistanceIn = operationCount * machine.rapidMovesPerOperation *
+      (measurements.bboxIn[0] + measurements.bboxIn[1] + measurements.bboxIn[2]);
+    var rapidMin = rapidIpm > 0 ? rapidDistanceIn / rapidIpm : 0;
+    return {
+      operationCount: operationCount,
+      toolChangeMin: toolChangeMin,
+      rapidMin: rapidMin
+    };
+  }
+
+  function stockFromBbox(bboxIn, allowance) {
+    return {
+      x: bboxIn[0] + 2 * allowance,
+      y: bboxIn[1] + 2 * allowance,
+      z: bboxIn[2] + 2 * allowance
+    };
+  }
+
+  function priceForQuantity(measurements, options, quantity, config) {
+    var material = findById(config.MATERIALS, options.materialId);
+    var finish = findById(config.FINISHES, options.finishId) || config.FINISHES[0];
+    var process = options.process === 'turn' ? 'turn' : 'mill';
+    var allowance = config.STOCK_ALLOWANCE_IN;
+    var stock = stockFromBbox(measurements.bboxIn, allowance);
+    var stockVolume = stock.x * stock.y * stock.z;
+    var partVolume = measurements.volumeIn3;
+    var removedVolume = Math.max(0, stockVolume - partVolume);
+    var materialCost = stockVolume * material.pricePerCubicInch;
+    var cut = deriveCut(material, config.MACHINE_PROFILE);
+    var cutHours = cut.removalRateIn3PerHour > 0 ? removedVolume / cut.removalRateIn3PerHour : 0;
+    var finishingHours =
+      measurements.surfaceAreaIn2 * config.FINISHING_HOURS_PER_SQ_IN +
+      measurements.faceCount * config.FINISHING_HOURS_PER_FACE;
+    var extras = nonCutMinutes(measurements, process, config);
+    var machiningHours = cutHours + finishingHours + (extras.toolChangeMin + extras.rapidMin) / 60;
+    var machiningCost = machiningHours * config.MACHINE_RATE_USD_PER_HOUR;
+    var operationCount = config.OPERATION_COUNT[process] || 1;
+    var setupCount = operationCount;
+    var setupHours = config.SETUP_HOURS[process] * setupCount;
+    var setupCost = setupHours * config.SETUP_RATE_USD_PER_HOUR;
+    var programmingMinutes =
+      config.PROGRAMMING_MINUTES.base +
+      measurements.faceCount * config.PROGRAMMING_MINUTES.perFace +
+      operationCount * config.PROGRAMMING_MINUTES.perOperation;
+    var programmingHours = programmingMinutes / 60;
+    var programmingCost = programmingHours * config.PROGRAMMING_RATE_USD_PER_HOUR;
+    var materialCostRaw = materialCost;
+    materialCost = materialCostRaw * (1 + config.MATERIAL_MARKUP);
+    var finishVendorCost = finish.addonPerPart * quantity + finish.addonFlat;
+    var finishCostOrder = finishVendorCost * (1 + config.OUTSIDE_SERVICES_MARKUP);
+    var finishCost = finishCostOrder / quantity;
+    var billableHours = machiningHours * quantity + setupHours + programmingHours;
+    var toolingCost = billableHours * config.TOOLING_ALLOWANCE_USD_PER_HOUR;
+    var toleranceMultiplier = config.TOLERANCE_MULTIPLIER[options.tolerance] || 1;
+    var rushMultiplier = options.leadTime === 'rush' ? config.RUSH_MULTIPLIER : 1;
+    var costFloor = Math.max(
+      config.MINIMUM_ORDER_USD,
+      (machiningCost + materialCost) * quantity + setupCost + programmingCost + toolingCost + finishCostOrder
+    );
+    var orderBeforeDiscount =
+      ((materialCost + machiningCost) * quantity + setupCost + programmingCost + toolingCost + finishCostOrder) *
+      toleranceMultiplier *
+      rushMultiplier;
+    var discount = Math.max(0, config.DISCOUNT || 0);
+    var orderAfterDiscount = orderBeforeDiscount * (1 - discount);
+    var orderTotal = Math.max(costFloor, orderAfterDiscount);
+    var perPart = orderTotal / quantity;
+    var range = config.ESTIMATE_RANGE;
+    var floorPerPart = costFloor / quantity;
+    return {
+      quantity: quantity,
+      stockIn: stock,
+      stockVolumeIn3: stockVolume,
+      partVolumeIn3: partVolume,
+      removedVolumeIn3: removedVolume,
+      materialCostRaw: materialCostRaw,
+      materialCost: materialCost,
+      materialMarkup: config.MATERIAL_MARKUP,
+      cutHours: cutHours,
+      finishingHours: finishingHours,
+      toolChangeMin: extras.toolChangeMin,
+      rapidMin: extras.rapidMin,
+      derivedRpm: cut.rpm,
+      derivedFeedIpm: cut.feedIpm,
+      derivedRemovalRateIn3PerHour: cut.removalRateIn3PerHour,
+      machiningHours: machiningHours,
+      cycleTimeMin: machiningHours * 60,
+      operationCount: operationCount,
+      setupCount: setupCount,
+      machiningCost: machiningCost,
+      setupHours: setupHours,
+      setupCost: setupCost,
+      setupPerPart: setupCost / quantity,
+      programmingMinutes: programmingMinutes,
+      programmingHours: programmingHours,
+      programmingCost: programmingCost,
+      billableHours: billableHours,
+      toolingCost: toolingCost,
+      finishVendorCost: finishVendorCost,
+      finishCost: finishCost,
+      finishCostOrder: finishCostOrder,
+      outsideServicesMarkup: config.OUTSIDE_SERVICES_MARKUP,
+      toleranceMultiplier: toleranceMultiplier,
+      rushMultiplier: rushMultiplier,
+      discount: discount,
+      costFloor: money(costFloor),
+      floorApplied: orderTotal > orderAfterDiscount + 1e-9,
+      minimumApplied: costFloor === config.MINIMUM_ORDER_USD && orderTotal === config.MINIMUM_ORDER_USD,
+      orderBeforeMin: orderBeforeDiscount,
+      orderTotal: money(orderTotal),
+      perPart: money(perPart),
+      perPartLow: money(Math.max(floorPerPart, perPart * (1 - range))),
+      perPartHigh: money(perPart * (1 + range)),
+      orderLow: money(Math.max(costFloor, orderTotal * (1 - range))),
+      orderHigh: money(orderTotal * (1 + range))
+    };
+  }
+
+  function estimate(input, config) {
+    config = config || root.GCP_QUOTE_CONFIG;
+    var reasons = manualReasons(input, config);
+    var quantity = Math.max(1, parseInt(input.quantity, 10) || 1);
+    var result = {
+      manual: reasons.length > 0,
+      reasons: reasons,
+      quantity: quantity,
+      leadTimeDays: input.leadTime === 'rush' ? config.LEAD_TIME_DAYS.rush : config.LEAD_TIME_DAYS.standard,
+      breaks: []
+    };
+    if (input.measurements && !input.parseFailed && input.materialId) {
+      var material = findById(config.MATERIALS, input.materialId);
+      if (material) {
+        var timed = priceForQuantity(input.measurements, input, quantity, config);
+        result.cycleTimeMin = timed.cycleTimeMin;
+        result.operationCount = timed.operationCount;
+        result.setupCount = timed.setupCount;
+      }
+    }
+    if (result.manual || !input.measurements || input.parseFailed) {
+      return result;
+    }
+    var current = priceForQuantity(input.measurements, input, quantity, config);
+    result.current = current;
+    result.breaks = config.QUANTITY_BREAKS.map(function (qty) {
+      var row = priceForQuantity(input.measurements, input, qty, config);
+      return {
+        quantity: qty,
+        perPart: row.perPart,
+        orderTotal: row.orderTotal,
+        perPartLow: row.perPartLow,
+        perPartHigh: row.perPartHigh
+      };
+    });
+    return result;
+  }
+
+  var api = {
+    estimate: estimate,
+    priceForQuantity: priceForQuantity,
+    manualReasons: manualReasons,
+    fitsEnvelope: fitsEnvelope,
+    stockFromBbox: stockFromBbox,
+    deriveCut: deriveCut,
+    money: money
+  };
+
+  if (typeof module === 'object' && module.exports) {
+    module.exports = api;
+  }
+  root.GCPPricing = api;
+})(typeof globalThis !== 'undefined' ? globalThis : this);

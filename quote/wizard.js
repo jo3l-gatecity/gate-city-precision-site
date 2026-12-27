@@ -1,0 +1,797 @@
+import * as THREE from 'three';
+import { OrbitControls } from './vendor/OrbitControls.js';
+
+(function () {
+  'use strict';
+
+  var config = window.GCP_QUOTE_CONFIG;
+  var pricing = window.GCPPricing;
+  var cad = window.GCPCad;
+
+  var STEPS = ['material', 'tolerance', 'finish', 'addons', 'quantity', 'contact'];
+  var STEP_LABELS = {
+    material: 'Material',
+    tolerance: 'Tolerance',
+    finish: 'Finish',
+    addons: 'Add-ons',
+    quantity: 'Quantity',
+    contact: 'Contact'
+  };
+
+  var state = {
+    file: null,
+    drawing: null,
+    parseFailed: false,
+    parseError: '',
+    measurements: null,
+    process: 'mill',
+    suggestedProcess: 'mill',
+    roundPart: false,
+    materialId: 'al-6061',
+    tolerance: 'standard',
+    finishId: 'as-machined',
+    anodizeColor: 'Clear',
+    inspectionReport: false,
+    firstArticle: false,
+    quantity: 1,
+    leadTime: 'standard',
+    itarCui: '',
+    stepIndex: 0,
+    occt: null
+  };
+
+  var els = {
+    uploadStage: document.getElementById('upload-stage'),
+    wizardStage: document.getElementById('wizard-stage'),
+    confirmStage: document.getElementById('confirm-stage'),
+    dropzone: document.getElementById('dropzone'),
+    cadFile: document.getElementById('cad-file'),
+    uploadError: document.getElementById('upload-error'),
+    parseStatus: document.getElementById('parse-status'),
+    fileLabel: document.getElementById('file-label'),
+    measureList: document.getElementById('measure-list'),
+    processReason: document.getElementById('process-reason'),
+    materialChoices: document.getElementById('material-choices'),
+    finishChoices: document.getElementById('finish-choices'),
+    anodizeField: document.getElementById('anodize-color-field'),
+    anodizeColor: document.getElementById('anodize-color'),
+    drawingField: document.getElementById('drawing-field'),
+    drawingFile: document.getElementById('drawing-file'),
+    drawingError: document.getElementById('drawing-error'),
+    drawingOk: document.getElementById('drawing-ok'),
+    quantity: document.getElementById('quantity'),
+    qtyBreaks: document.getElementById('qty-breaks'),
+    estimateBody: document.getElementById('estimate-body'),
+    contactError: document.getElementById('contact-error'),
+    itarBlock: document.getElementById('itar-block'),
+    backStep: document.getElementById('back-step'),
+    nextStep: document.getElementById('next-step'),
+    sendReview: document.getElementById('send-review'),
+    stepNav: document.getElementById('step-nav'),
+    payloadView: document.getElementById('payload-view'),
+    confirmSummary: document.getElementById('confirm-summary'),
+    appsScriptNote: document.getElementById('apps-script-note'),
+    canvas: document.getElementById('viewer')
+  };
+
+  var viewer = null;
+
+  function ext(name) {
+    var i = name.lastIndexOf('.');
+    return i === -1 ? '' : name.slice(i + 1).toLowerCase();
+  }
+
+  function show(el) { el.hidden = false; }
+  function hide(el) { el.hidden = true; el.textContent = ''; }
+
+  function setError(el, message) {
+    el.textContent = message;
+    el.hidden = !message;
+  }
+
+  function money(n) {
+    return '$' + Number(n).toFixed(2);
+  }
+
+  function looksLikeStep(text) {
+    return /ISO-10303-21/i.test(text.slice(0, 200));
+  }
+
+  function looksLikeIges(text) {
+    var start = text.slice(0, 80);
+    return /S\s*1/.test(start) || /^.{72}S/.test(text.slice(0, 80));
+  }
+
+  function readHeader(file) {
+    return file.slice(0, 256).text();
+  }
+
+  function currentOptions() {
+    return {
+      measurements: state.measurements,
+      parseFailed: state.parseFailed,
+      process: state.process,
+      materialId: state.materialId,
+      tolerance: state.tolerance,
+      finishId: state.finishId,
+      inspectionReport: state.inspectionReport,
+      firstArticle: state.firstArticle,
+      quantity: state.quantity,
+      leadTime: state.leadTime,
+      itarCui: state.itarCui
+    };
+  }
+
+  function renderChoices() {
+    els.materialChoices.innerHTML = '';
+    config.MATERIALS.forEach(function (material) {
+      var label = document.createElement('label');
+      label.className = 'choice';
+      var input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'material';
+      input.value = material.id;
+      input.checked = material.id === state.materialId;
+      input.addEventListener('change', function () {
+        state.materialId = material.id;
+        updateEstimate();
+      });
+      var span = document.createElement('span');
+      span.textContent = material.quoteOnly ? material.label + ' — quoted by hand' : material.label;
+      label.appendChild(input);
+      label.appendChild(span);
+      els.materialChoices.appendChild(label);
+    });
+
+    els.finishChoices.innerHTML = '';
+    config.FINISHES.forEach(function (finish) {
+      var label = document.createElement('label');
+      label.className = 'choice';
+      var input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'finish';
+      input.value = finish.id;
+      input.checked = finish.id === state.finishId;
+      input.addEventListener('change', function () {
+        state.finishId = finish.id;
+        els.anodizeField.hidden = finish.id !== 'anodize';
+        updateEstimate();
+      });
+      var span = document.createElement('span');
+      span.textContent = finish.label;
+      label.appendChild(input);
+      label.appendChild(span);
+      els.finishChoices.appendChild(label);
+    });
+
+    els.anodizeColor.innerHTML = '';
+    config.ANODIZE_COLORS.forEach(function (color) {
+      var option = document.createElement('option');
+      option.value = color;
+      option.textContent = color;
+      els.anodizeColor.appendChild(option);
+    });
+
+    els.qtyBreaks.innerHTML = '';
+    config.QUANTITY_BREAKS.forEach(function (qty) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = String(qty);
+      btn.setAttribute('aria-pressed', qty === state.quantity ? 'true' : 'false');
+      btn.addEventListener('click', function () {
+        state.quantity = qty;
+        els.quantity.value = String(qty);
+        updateEstimate();
+        renderQtyPressed();
+      });
+      els.qtyBreaks.appendChild(btn);
+    });
+
+    els.stepNav.innerHTML = '';
+    STEPS.forEach(function (step, index) {
+      var li = document.createElement('li');
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = (index + 1) + '. ' + STEP_LABELS[step];
+      btn.addEventListener('click', function () { goToStep(index); });
+      li.appendChild(btn);
+      els.stepNav.appendChild(li);
+    });
+  }
+
+  function renderQtyPressed() {
+    Array.prototype.forEach.call(els.qtyBreaks.querySelectorAll('button'), function (btn) {
+      btn.setAttribute('aria-pressed', Number(btn.textContent) === state.quantity ? 'true' : 'false');
+    });
+  }
+
+  function renderMeasures() {
+    els.measureList.innerHTML = '';
+    if (state.parseFailed || !state.measurements) {
+      var fail = document.createElement('div');
+      fail.innerHTML = '<dt>CAD</dt><dd>File did not open</dd>';
+      els.measureList.appendChild(fail);
+      els.processReason.textContent = 'The file could not be measured.';
+      return;
+    }
+    var m = state.measurements;
+    [
+      ['Size', cad.formatIn(m.bboxIn[0]) + ' × ' + cad.formatIn(m.bboxIn[1]) + ' × ' + cad.formatIn(m.bboxIn[2]) + ' in'],
+      ['Volume', cad.formatIn(m.volumeIn3, 3) + ' in³'],
+      ['Surface area', cad.formatIn(m.surfaceAreaIn2, 2) + ' in²'],
+      ['Faces', String(m.faceCount)]
+    ].forEach(function (row) {
+      var wrap = document.createElement('div');
+      var dt = document.createElement('dt');
+      dt.textContent = row[0];
+      var dd = document.createElement('dd');
+      dd.textContent = row[1];
+      wrap.appendChild(dt);
+      wrap.appendChild(dd);
+      els.measureList.appendChild(wrap);
+    });
+  }
+
+  function updateEstimate() {
+    var estimate = pricing.estimate(currentOptions(), config);
+    var html = '';
+    if (estimate.manual) {
+      html += '<div class="manual-box"><strong>This part needs a hand quote</strong><ul>';
+      estimate.reasons.forEach(function (reason) {
+        html += '<li>' + reason + '</li>';
+      });
+      html += '</ul></div>';
+    } else if (estimate.current) {
+      var cur = estimate.current;
+      html += '<p class="price-range">' + money(cur.perPartLow) + ' to ' + money(cur.perPartHigh) + ' per part</p>';
+      html += '<p class="price-each">About ' + money(cur.perPart) + ' each · ' + money(cur.orderTotal) + ' for ' + estimate.quantity + '</p>';
+      html += '<p class="lead-line">Ships about ' + estimate.leadTimeDays + ' business days after approval.</p>';
+      if (estimate.cycleTimeMin) {
+        html += '<p class="lead-line">Placeholder cycle time: ' + estimate.cycleTimeMin.toFixed(1) + ' min across ' + estimate.operationCount + ' operations.</p>';
+      }
+      html += '<table class="break-table"><thead><tr><th>Qty</th><th>Each</th><th>Total</th></tr></thead><tbody>';
+      estimate.breaks.forEach(function (row) {
+        html += '<tr><td>' + row.quantity + '</td><td>' + money(row.perPart) + '</td><td>' + money(row.orderTotal) + '</td></tr>';
+      });
+      html += '</tbody></table>';
+    } else {
+      html += '<p>Upload a part to see an estimate.</p>';
+    }
+    els.estimateBody.innerHTML = html;
+    renderQtyPressed();
+    return estimate;
+  }
+
+  function goToStep(index) {
+    state.stepIndex = Math.max(0, Math.min(STEPS.length - 1, index));
+    STEPS.forEach(function (step, i) {
+      var panel = document.querySelector('[data-step="' + step + '"]');
+      panel.hidden = i !== state.stepIndex;
+    });
+    Array.prototype.forEach.call(els.stepNav.querySelectorAll('button'), function (btn, i) {
+      if (i === state.stepIndex) btn.setAttribute('aria-current', 'step');
+      else btn.removeAttribute('aria-current');
+    });
+    els.backStep.hidden = state.stepIndex === 0;
+    els.nextStep.hidden = state.stepIndex === STEPS.length - 1;
+    els.sendReview.hidden = state.stepIndex !== STEPS.length - 1;
+  }
+
+  function validateStep() {
+    if (STEPS[state.stepIndex] === 'addons' && (state.inspectionReport || state.firstArticle)) {
+      if (!state.drawing) {
+        setError(els.drawingError, 'Attach a drawing PDF when requesting an inspection report or first article.');
+        return false;
+      }
+    }
+    if (STEPS[state.stepIndex] === 'quantity') {
+      var qty = parseInt(els.quantity.value, 10);
+      if (!qty || qty < 1) {
+        els.quantity.setAttribute('aria-invalid', 'true');
+        return false;
+      }
+      els.quantity.removeAttribute('aria-invalid');
+      state.quantity = qty;
+    }
+    return true;
+  }
+
+  function validateContact() {
+    var name = document.getElementById('contact-name');
+    var company = document.getElementById('contact-company');
+    var email = document.getElementById('contact-email');
+    var phone = document.getElementById('contact-phone');
+    var problems = [];
+    [name, company, email, phone].forEach(function (el) { el.removeAttribute('aria-invalid'); });
+    if (!name.value.trim()) problems.push(name);
+    if (!company.value.trim()) problems.push(company);
+    if (!email.value.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) problems.push(email);
+    if (!phone.value.trim() || phone.value.replace(/\D/g, '').length < 7) problems.push(phone);
+    var itar = document.querySelector('input[name="itarCui"]:checked');
+    if (!itar) {
+      setError(els.contactError, 'Please fill in name, company, a valid email, a phone number, and whether the part is ITAR or CUI controlled.');
+      problems.forEach(function (el) { el.setAttribute('aria-invalid', 'true'); });
+      if (problems[0]) problems[0].focus();
+      return false;
+    }
+    if (problems.length) {
+      problems.forEach(function (el) { el.setAttribute('aria-invalid', 'true'); });
+      setError(els.contactError, 'Please fill in name, company, a valid email, a phone number, and whether the part is ITAR or CUI controlled.');
+      problems[0].focus();
+      return false;
+    }
+    hide(els.contactError);
+    state.itarCui = itar.value;
+    return true;
+  }
+
+  function ensureViewer() {
+    if (viewer) return viewer;
+    var renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas: els.canvas, antialias: true, alpha: false });
+    } catch (err) {
+      viewer = { failed: true };
+      return viewer;
+    }
+    if (!renderer.getContext()) {
+      viewer = { failed: true };
+      return viewer;
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    var scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0e12);
+    var camera = new THREE.PerspectiveCamera(45, 1, 0.01, 5000);
+    var controls = new OrbitControls(camera, els.canvas);
+    controls.enableDamping = true;
+    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
+    var key = new THREE.DirectionalLight(0xfff1d6, 1.05);
+    key.position.set(4, 6, 8);
+    scene.add(key);
+    var fill = new THREE.DirectionalLight(0x9bb4c8, 0.45);
+    fill.position.set(-6, -2, -4);
+    scene.add(fill);
+    var group = new THREE.Group();
+    scene.add(group);
+
+    function resize() {
+      var width = els.canvas.clientWidth || 320;
+      var height = els.canvas.clientHeight || 280;
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    }
+
+    function tick() {
+      controls.update();
+      renderer.render(scene, camera);
+      viewer.frame = requestAnimationFrame(tick);
+    }
+
+    viewer = {
+      renderer: renderer,
+      scene: scene,
+      camera: camera,
+      controls: controls,
+      group: group,
+      resize: resize,
+      frame: 0
+    };
+    window.addEventListener('resize', resize);
+    resize();
+    tick();
+    return viewer;
+  }
+
+  function clearViewer() {
+    if (!viewer || viewer.failed) return;
+    while (viewer.group.children.length) {
+      var child = viewer.group.children.pop();
+      if (child.geometry) child.geometry.dispose();
+      if (child.material) child.material.dispose();
+    }
+  }
+
+  function showMeshes(meshes, measurements) {
+    var view = ensureViewer();
+    if (view.failed) {
+      els.canvas.setAttribute('aria-label', '3D preview is unavailable in this browser. Measurements are still shown.');
+      return;
+    }
+    clearViewer();
+    meshes.forEach(function (mesh) {
+      var geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(mesh.attributes.position.array, 3));
+      if (mesh.attributes.normal) {
+        geometry.setAttribute('normal', new THREE.Float32BufferAttribute(mesh.attributes.normal.array, 3));
+      } else {
+        geometry.computeVertexNormals();
+      }
+      geometry.setIndex(mesh.index.array);
+      var material = new THREE.MeshStandardMaterial({
+        color: 0xb7c2cb,
+        metalness: 0.35,
+        roughness: 0.45
+      });
+      view.group.add(new THREE.Mesh(geometry, material));
+    });
+    var size = Math.max(measurements.bboxIn[0], measurements.bboxIn[1], measurements.bboxIn[2], 0.5);
+    var center = [
+      (measurements.min[0] + measurements.max[0]) / 2,
+      (measurements.min[1] + measurements.max[1]) / 2,
+      (measurements.min[2] + measurements.max[2]) / 2
+    ];
+    view.group.position.set(-center[0], -center[1], -center[2]);
+    view.camera.position.set(size * 1.6, size * 1.2, size * 1.8);
+    view.controls.target.set(0, 0, 0);
+    view.controls.update();
+    view.resize();
+  }
+
+  async function loadOcct() {
+    if (state.occt) return state.occt;
+    if (typeof occtimportjs !== 'function') {
+      throw new Error('CAD reader failed to load.');
+    }
+    state.occt = await occtimportjs({
+      locateFile: function (path) { return 'vendor/' + path; }
+    });
+    return state.occt;
+  }
+
+  async function parseCad(file) {
+    var occt = await loadOcct();
+    var buffer = new Uint8Array(await file.arrayBuffer());
+    var params = {
+      linearUnit: 'inch',
+      linearDeflectionType: 'absolute_value',
+      linearDeflection: 0.0005,
+      angularDeflection: 0.3
+    };
+    var kind = ext(file.name);
+    var result = (kind === 'iges' || kind === 'igs')
+      ? occt.ReadIgesFile(buffer, params)
+      : occt.ReadStepFile(buffer, params);
+    if (!result || !result.success || !result.meshes || !result.meshes.length) {
+      throw new Error('The CAD file could not be opened.');
+    }
+    if (result.meshes.length > 1) {
+      throw new Error('This file looks like more than one part. Upload one part per file.');
+    }
+    return result;
+  }
+
+  function resetToUpload() {
+    state.file = null;
+    state.drawing = null;
+    state.parseFailed = false;
+    state.measurements = null;
+    state.itarCui = '';
+    els.cadFile.value = '';
+    els.drawingFile.value = '';
+    hide(els.uploadError);
+    hide(els.parseStatus);
+    els.uploadStage.hidden = false;
+    els.wizardStage.hidden = true;
+    els.confirmStage.hidden = true;
+    clearViewer();
+  }
+
+  async function handleCadFile(file) {
+    setError(els.uploadError, '');
+    if (!file) return;
+    var kind = ext(file.name);
+    if (config.ALLOWED_CAD_EXT.indexOf(kind) === -1) {
+      setError(els.uploadError, '"' + file.name + '" is not a STEP or IGES file. Upload a .step, .stp, .iges, or .igs file.');
+      return;
+    }
+    if (file.size > config.MAX_CAD_BYTES) {
+      setError(els.uploadError, '"' + file.name + '" is over the 50 MB limit.');
+      return;
+    }
+    if (file.size < 32) {
+      setError(els.uploadError, '"' + file.name + '" is too small to be a CAD file.');
+      return;
+    }
+    var header = await readHeader(file);
+    if ((kind === 'step' || kind === 'stp') && !looksLikeStep(header)) {
+      setError(els.uploadError, '"' + file.name + '" does not look like a STEP file. The contents are not ISO-10303-21.');
+      return;
+    }
+    if ((kind === 'iges' || kind === 'igs') && !looksLikeIges(header) && header.indexOf('S      1') === -1) {
+      // IGES headers vary; still try to parse, but reject obvious non-IGES binaries such as JPEG.
+      if (header.charCodeAt(0) === 0xff || header.indexOf('%PDF') === 0 || header.indexOf('ISO-10303') === -1 && /[^\x09\x0a\x0d\x20-\x7e]/.test(header)) {
+        setError(els.uploadError, '"' + file.name + '" does not look like an IGES file.');
+        return;
+      }
+    }
+
+    state.file = file;
+    els.parseStatus.hidden = false;
+    els.parseStatus.textContent = 'Opening ' + file.name + '…';
+
+    try {
+      var result = await parseCad(file);
+      var measurements = cad.measureMeshes(result.meshes);
+      var suggestion = cad.roundPartCheck(measurements);
+      state.parseFailed = false;
+      state.parseError = '';
+      state.measurements = measurements;
+      state.suggestedProcess = suggestion.suggestedProcess;
+      state.roundPart = !!suggestion.isRound;
+      state.process = suggestion.suggestedProcess;
+      document.querySelector('input[name="process"][value="' + state.process + '"]').checked = true;
+      els.processReason.textContent = suggestion.reason;
+      els.fileLabel.textContent = file.name;
+      renderMeasures();
+      showMeshes(result.meshes, measurements);
+      els.uploadStage.hidden = true;
+      els.wizardStage.hidden = false;
+      els.confirmStage.hidden = true;
+      goToStep(0);
+      updateEstimate();
+      hide(els.parseStatus);
+    } catch (err) {
+      state.parseFailed = true;
+      state.parseError = err && err.message ? err.message : 'The CAD file could not be opened.';
+      state.measurements = null;
+      state.roundPart = false;
+      els.fileLabel.textContent = file.name;
+      renderMeasures();
+      clearViewer();
+      els.processReason.textContent = state.parseError;
+      els.uploadStage.hidden = true;
+      els.wizardStage.hidden = false;
+      goToStep(0);
+      updateEstimate();
+      els.parseStatus.hidden = false;
+      els.parseStatus.textContent = state.parseError + ' You can still send the file for a hand quote.';
+    }
+  }
+
+  function buildPayload(estimate) {
+    var itarYes = state.itarCui === 'yes';
+    var material = config.MATERIALS.filter(function (m) { return m.id === state.materialId; })[0];
+    var finish = config.FINISHES.filter(function (f) { return f.id === state.finishId; })[0];
+    var files = [];
+    if (!itarYes && state.file) {
+      files.push({
+        name: state.file.name,
+        mimeType: state.file.type || 'application/octet-stream',
+        sizeBytes: state.file.size,
+        role: 'cad',
+        dataOmittedInDryRun: true
+      });
+    }
+    if (!itarYes && state.drawing) {
+      files.push({
+        name: state.drawing.name,
+        mimeType: state.drawing.type || 'application/pdf',
+        sizeBytes: state.drawing.size,
+        role: 'drawing',
+        dataOmittedInDryRun: true
+      });
+    }
+    var bbox = state.measurements ? state.measurements.bboxIn : [null, null, null];
+    var current = estimate.current || null;
+    return {
+      source: 'instant-quote-wizard-draft',
+      dryRun: config.ENABLE_SUBMIT !== true,
+      enableSubmit: config.ENABLE_SUBMIT === true,
+      name: document.getElementById('contact-name').value.trim(),
+      company: document.getElementById('contact-company').value.trim(),
+      email: document.getElementById('contact-email').value.trim(),
+      phone: document.getElementById('contact-phone').value.trim(),
+      notes: document.getElementById('contact-notes').value.trim(),
+      page: window.location.href,
+      fileName: state.file ? state.file.name : '',
+      parseFailed: state.parseFailed,
+      bboxXIn: bbox[0] == null ? null : Number(bbox[0].toFixed(4)),
+      bboxYIn: bbox[1] == null ? null : Number(bbox[1].toFixed(4)),
+      bboxZIn: bbox[2] == null ? null : Number(bbox[2].toFixed(4)),
+      volumeIn3: state.measurements ? Number(state.measurements.volumeIn3.toFixed(4)) : null,
+      surfaceAreaIn2: state.measurements ? Number(state.measurements.surfaceAreaIn2.toFixed(4)) : null,
+      faceCount: state.measurements ? state.measurements.faceCount : null,
+      roundPart: !!state.roundPart,
+      process: state.process,
+      suggestedProcess: state.suggestedProcess,
+      estimatedOperationCount: estimate.operationCount || null,
+      estimatedSetupCount: estimate.setupCount || null,
+      estimatedCycleTimeMin: estimate.cycleTimeMin == null ? null : Number(estimate.cycleTimeMin.toFixed(2)),
+      material: material ? material.label : '',
+      materialId: state.materialId,
+      tolerance: state.tolerance,
+      finish: finish ? finish.label : '',
+      finishId: state.finishId,
+      anodizeColor: state.finishId === 'anodize' ? state.anodizeColor : '',
+      inspectionReport: !!state.inspectionReport,
+      firstArticle: !!state.firstArticle,
+      quantity: state.quantity,
+      leadTime: state.leadTime,
+      itarCui: state.itarCui,
+      manualReviewReasons: estimate.reasons.slice(),
+      estimateLowUsd: current ? current.perPartLow : null,
+      estimateHighUsd: current ? current.perPartHigh : null,
+      estimateEachUsd: current ? current.perPart : null,
+      estimateOrderUsd: current ? current.orderTotal : null,
+      description: (state.file ? state.file.name : 'CAD file') + ' · ' + (state.process === 'turn' ? 'turning' : 'milling'),
+      delivery: state.leadTime === 'rush' ? 'Rush' : 'Standard lead time',
+      deliveryDate: '',
+      website: '',
+      fileNames: files.map(function (f) { return f.name; }),
+      files: files
+    };
+  }
+
+  function showConfirmation(payload) {
+    els.uploadStage.hidden = true;
+    els.wizardStage.hidden = true;
+    els.confirmStage.hidden = false;
+    els.confirmSummary.innerHTML = '';
+    [
+      ['Name', payload.name],
+      ['Email', payload.email],
+      ['Material', payload.material],
+      ['Quantity', payload.quantity],
+      ['Status', payload.manualReviewReasons.length ? 'Hand quote' : 'Placeholder estimate'],
+      ['Submit', 'Dry run — nothing was sent']
+    ].forEach(function (row) {
+      var wrap = document.createElement('div');
+      var dt = document.createElement('dt');
+      dt.textContent = row[0];
+      var dd = document.createElement('dd');
+      dd.textContent = row[1];
+      wrap.appendChild(dt);
+      wrap.appendChild(dd);
+      els.confirmSummary.appendChild(wrap);
+    });
+    els.payloadView.textContent = JSON.stringify(payload, null, 2);
+    els.appsScriptNote.textContent = 'Later, the Apps Script web app would need to accept these extra fields, store the CAD and drawing files, honor ITAR/CUI by refusing the upload, and keep returning {"ok":true}. This draft leaves that script unchanged.';
+    var header = document.querySelector('.site-header');
+    var offset = (header ? header.getBoundingClientRect().height : 0) + 16;
+    var top = els.confirmStage.getBoundingClientRect().top + window.scrollY - offset;
+    window.scrollTo(0, Math.max(0, top));
+  }
+
+  async function submitDraft(event) {
+    event.preventDefault();
+    if (!validateContact()) return;
+    if ((state.inspectionReport || state.firstArticle) && !state.drawing) {
+      goToStep(3);
+      setError(els.drawingError, 'Attach a drawing PDF when requesting an inspection report or first article.');
+      return;
+    }
+    var estimate = updateEstimate();
+    var payload = buildPayload(estimate);
+
+    // Hard stop: this draft must never post to the live Apps Script endpoint.
+    if (config.ENABLE_SUBMIT !== true) {
+      showConfirmation(payload);
+      return;
+    }
+
+    // Live path is present for a later hookup and stays unreachable while ENABLE_SUBMIT is false.
+    var response = await fetch(config.QUOTE_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) throw new Error('Submit failed');
+  }
+
+  function bind() {
+    renderChoices();
+    goToStep(0);
+
+    ['dragenter', 'dragover'].forEach(function (ev) {
+      els.dropzone.addEventListener(ev, function (e) {
+        e.preventDefault();
+        els.dropzone.classList.add('is-drag');
+      });
+    });
+    ['dragleave', 'drop'].forEach(function (ev) {
+      els.dropzone.addEventListener(ev, function (e) {
+        e.preventDefault();
+        els.dropzone.classList.remove('is-drag');
+      });
+    });
+    els.dropzone.addEventListener('drop', function (e) {
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleCadFile(e.dataTransfer.files[0]);
+      }
+    });
+    els.cadFile.addEventListener('change', function () {
+      if (els.cadFile.files && els.cadFile.files[0]) handleCadFile(els.cadFile.files[0]);
+    });
+    document.getElementById('replace-file').addEventListener('click', resetToUpload);
+    document.getElementById('start-over').addEventListener('click', function () {
+      document.getElementById('wizard-form').reset();
+      state.materialId = 'al-6061';
+      state.tolerance = 'standard';
+      state.finishId = 'as-machined';
+      state.inspectionReport = false;
+      state.firstArticle = false;
+      state.quantity = 1;
+      state.leadTime = 'standard';
+      resetToUpload();
+      renderChoices();
+    });
+
+    document.querySelectorAll('input[name="process"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        state.process = input.value;
+        updateEstimate();
+      });
+    });
+    document.querySelectorAll('input[name="tolerance"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        state.tolerance = input.value;
+        updateEstimate();
+      });
+    });
+    document.getElementById('addon-inspection').addEventListener('change', function (e) {
+      state.inspectionReport = e.target.checked;
+      els.drawingField.hidden = !(state.inspectionReport || state.firstArticle);
+      updateEstimate();
+    });
+    document.getElementById('addon-fai').addEventListener('change', function (e) {
+      state.firstArticle = e.target.checked;
+      els.drawingField.hidden = !(state.inspectionReport || state.firstArticle);
+      updateEstimate();
+    });
+    els.drawingFile.addEventListener('change', function () {
+      var file = els.drawingFile.files && els.drawingFile.files[0];
+      state.drawing = null;
+      hide(els.drawingOk);
+      if (!file) return;
+      if (ext(file.name) !== 'pdf') {
+        setError(els.drawingError, 'Attach a PDF drawing.');
+        els.drawingFile.value = '';
+        return;
+      }
+      if (file.size > config.MAX_DRAWING_BYTES) {
+        setError(els.drawingError, 'The drawing is over the 15 MB limit.');
+        els.drawingFile.value = '';
+        return;
+      }
+      hide(els.drawingError);
+      state.drawing = file;
+      els.drawingOk.hidden = false;
+      els.drawingOk.textContent = file.name + ' attached.';
+    });
+    els.quantity.addEventListener('input', function () {
+      var qty = parseInt(els.quantity.value, 10);
+      if (qty >= 1) {
+        state.quantity = qty;
+        updateEstimate();
+      }
+    });
+    document.querySelectorAll('input[name="leadTime"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        state.leadTime = input.value;
+        updateEstimate();
+      });
+    });
+    els.anodizeColor.addEventListener('change', function () {
+      state.anodizeColor = els.anodizeColor.value;
+    });
+    document.querySelectorAll('input[name="itarCui"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        state.itarCui = input.value;
+        els.itarBlock.hidden = input.value !== 'yes';
+        updateEstimate();
+      });
+    });
+
+    els.nextStep.addEventListener('click', function () {
+      if (!validateStep()) return;
+      goToStep(state.stepIndex + 1);
+    });
+    els.backStep.addEventListener('click', function () {
+      goToStep(state.stepIndex - 1);
+    });
+    document.getElementById('wizard-form').addEventListener('submit', submitDraft);
+  }
+
+  bind();
+})();
