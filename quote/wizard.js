@@ -105,6 +105,49 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     return '$' + Number(n).toFixed(2);
   }
 
+  function isProductionHost() {
+    var host = window.location.hostname;
+    return host === 'gatecityprecision.com' || host === 'www.gatecityprecision.com';
+  }
+
+  function applyHostCopy() {
+    var banner = document.getElementById('draft-banner');
+    if (!banner) return;
+    if (isProductionHost()) {
+      banner.hidden = true;
+      return;
+    }
+    banner.hidden = false;
+    document.title = 'Instant estimate draft | Gate City Precision';
+    var robots = document.getElementById('robots-meta');
+    if (robots) robots.setAttribute('content', 'noindex, nofollow');
+  }
+
+  function customerReviewMessages(estimate) {
+    var reasons = estimate.reasons || [];
+    var joined = (estimate.messages || []).join(' ');
+    var messages = [];
+    if (estimate.unavailable || reasons.indexOf('pricing_unavailable') !== -1) {
+      messages.push('This part could not be priced here. Continue and send it to Joel with Request a Quote.');
+    }
+    if (state.parseFailed || reasons.indexOf('parse_failed') !== -1 || /could not be opened/i.test(joined)) {
+      messages.push('The CAD file could not be opened, so this part needs a hand quote.');
+    }
+    if (state.tolerance === 'tight' || reasons.indexOf('tight_tolerance') !== -1) {
+      messages.push('Tolerances tighter than ±0.005 in need a hand quote.');
+    }
+    if (state.looksRound || reasons.indexOf('looks_round') !== -1) {
+      messages.push('This part looks round, so it needs a hand quote. Continue and send it to Joel with Request a Quote.');
+    }
+    if (reasons.indexOf('oversize') !== -1 || /larger than/i.test(joined)) {
+      messages.push('This part is larger than our machine can hold, so it needs a hand quote.');
+    }
+    if (!messages.length) {
+      messages.push('This part needs a hand quote. Continue and send it to Joel with Request a Quote.');
+    }
+    return messages;
+  }
+
   function looksLikeStep(text) {
     return /ISO-10303-21/i.test(text.slice(0, 200));
   }
@@ -251,7 +294,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       manual: true,
       unavailable: true,
       reasons: ['pricing_unavailable'],
-      messages: [message || "We'll review your part and send a price within one business day."],
+      messages: [message || 'This part could not be priced here. Continue and send it to Joel with Request a Quote.'],
       quantity: state.quantity,
       current: null,
       breaks: []
@@ -278,8 +321,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       html += '<div class="calculating" role="status"><span class="spinner" aria-hidden="true"></span> Calculating your price…</div>';
       if (lastPricedHtml) html += '<div class="stale-price" aria-hidden="true">' + lastPricedHtml + '</div>';
     } else if (estimate.manual) {
-      var messages = estimate.messages && estimate.messages.length ? estimate.messages : ['Joel will review this part and get back to you within one business day.'];
-      html += '<div class="manual-box"><strong>' + (estimate.unavailable ? 'Send for review' : 'This part needs a hand quote') + '</strong><ul>';
+      var messages = customerReviewMessages(estimate);
+      html += '<div class="manual-box"><strong>' + (estimate.unavailable ? 'Price not available' : 'This part needs a hand quote') + '</strong><ul>';
       messages.forEach(function (text) {
         html += '<li>' + text + '</li>';
       });
@@ -756,7 +799,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       state.looksRound = !!suggestion.isRound;
       state.process = 'milling';
       els.processReason.textContent = suggestion.isRound
-        ? 'This part looks round, so Joel will review the best way to make it and get back to you within one business day.'
+        ? 'This part looks round, so it needs a hand quote. Continue and send it to Joel with Request a Quote.'
         : '';
       els.fileLabel.textContent = file.name;
       renderMeasures();
@@ -869,34 +912,83 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     };
   }
 
-  function showConfirmation(payload) {
+  function addonSummary() {
+    var addons = [];
+    if (state.certificateOfConformance) addons.push('Certificate of Conformance');
+    if (state.dimensionalReport) addons.push('Dimensional inspection report');
+    if (state.firstArticle) addons.push('AS9102 First Article');
+    return addons.length ? addons.join(', ') : 'None';
+  }
+
+  function estimateSummaryText(estimate) {
+    var lines = [
+      'Gate City Precision estimate',
+      'This estimate has not been sent to Joel yet.',
+      'Part file: ' + (state.file ? state.file.name : 'Not attached'),
+      'Material: ' + ((config.MATERIALS.filter(function (m) { return m.id === state.materialId; })[0] || {}).label || state.materialId),
+      'Quantity: ' + state.quantity,
+      'Finish: ' + finishLabel(),
+      'Add-ons: ' + addonSummary()
+    ];
+    if (estimate && estimate.current && !estimate.manual) {
+      lines.push('Estimated price: ' + money(estimate.current.perPartLow) + ' to ' + money(estimate.current.perPartHigh) + ' per part');
+      lines.push('About ' + money(estimate.current.perPart) + ' each, ' + money(estimate.current.orderTotal) + ' for ' + state.quantity);
+      lines.push('Lead time: ships about ' + estimate.leadTimeDays + ' business days after approval');
+    } else {
+      lines.push('Estimated price: needs a hand quote');
+      customerReviewMessages(estimate || lastEstimate).forEach(function (text) {
+        lines.push(text);
+      });
+      lines.push('Lead time: Joel confirms timing after he receives the request');
+    }
+    if (state.itarCui === 'yes') {
+      lines.push('ITAR/CUI: yes. Do not upload the controlled CAD file.');
+    }
+    if (state.itarCui === 'no' && document.getElementById('contact-notes').value.trim()) {
+      lines.push('Notes: ' + document.getElementById('contact-notes').value.trim());
+    }
+    return lines.join('\n');
+  }
+
+  function showConfirmation(payload, estimate) {
+    var summary = estimateSummaryText(estimate);
     els.uploadStage.hidden = true;
     els.wizardStage.hidden = true;
     els.confirmStage.hidden = false;
-    els.confirmSummary.innerHTML = '';
-    [
-      ['Name', payload.name],
-      ['Email', payload.email],
-      ['Material', payload.material],
-      ['Quantity', payload.quantity],
-      ['Status', payload.manualReviewReasons.length ? 'Joel will review this part' : 'Estimate ready for Joel to confirm'],
-      ['Next step', 'Joel confirms the final price within 1 business day.']
-    ].forEach(function (row) {
-      var wrap = document.createElement('div');
-      var dt = document.createElement('dt');
-      dt.textContent = row[0];
-      var dd = document.createElement('dd');
-      dd.textContent = row[1];
-      wrap.appendChild(dt);
-      wrap.appendChild(dd);
-      els.confirmSummary.appendChild(wrap);
-    });
+    document.getElementById('estimate-summary').textContent = summary;
+    document.getElementById('copy-status').hidden = true;
+    document.getElementById('handoff-note').textContent = state.itarCui === 'yes'
+      ? 'Do not upload the controlled CAD file. Paste your estimate, and email or call Joel if he needs the file.'
+      : 'Attach your CAD file and paste your estimate so Joel can confirm the price within 1 business day.';
     els.payloadView.textContent = JSON.stringify(payload, null, 2);
-    els.appsScriptNote.textContent = 'Later, the Apps Script web app would need to accept these extra fields, store the CAD and drawing files, honor ITAR/CUI by refusing the upload, and keep returning {"ok":true}. This draft leaves that script unchanged.';
+    els.appsScriptNote.textContent = '';
+    try {
+      sessionStorage.setItem('gcpQuoteHandoff', JSON.stringify({
+        summary: summary,
+        name: payload.name,
+        company: payload.company,
+        email: payload.email,
+        phone: payload.phone
+      }));
+    } catch (err) {}
     var header = document.querySelector('.site-header');
     var offset = (header ? header.getBoundingClientRect().height : 0) + 16;
     var top = els.confirmStage.getBoundingClientRect().top + window.scrollY - offset;
     window.scrollTo(0, Math.max(0, top));
+  }
+
+  function copyEstimate() {
+    var text = document.getElementById('estimate-summary').textContent;
+    var status = document.getElementById('copy-status');
+    function done(ok) {
+      status.hidden = false;
+      status.textContent = ok ? 'Estimate copied.' : 'Copy the estimate text above.';
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }).catch(function () { done(false); });
+      return;
+    }
+    done(false);
   }
 
   async function submitDraft(event) {
@@ -910,19 +1002,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var estimate = await waitForEstimate();
     var payload = buildPayload(estimate);
 
-    // Hard stop: this draft must never post to the live Apps Script endpoint.
-    if (config.ENABLE_SUBMIT !== true) {
-      showConfirmation(payload);
-      return;
-    }
-
-    // Live path is present for a later hookup and stays unreachable while ENABLE_SUBMIT is false.
-    var response = await fetch(config.QUOTE_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload)
-    });
-    if (!response.ok) throw new Error('Submit failed');
+    // Hard stop: never post to the existing quote-form Apps Script.
+    showConfirmation(payload, estimate);
   }
 
   function bind() {
@@ -1040,8 +1121,18 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       goToStep(state.stepIndex - 1);
     });
     document.getElementById('wizard-form').addEventListener('submit', submitDraft);
+    document.getElementById('copy-estimate').addEventListener('click', copyEstimate);
+    document.getElementById('send-to-joel').addEventListener('click', function () {
+      var summary = document.getElementById('estimate-summary').textContent;
+      try {
+        var saved = JSON.parse(sessionStorage.getItem('gcpQuoteHandoff') || '{}');
+        saved.summary = summary;
+        sessionStorage.setItem('gcpQuoteHandoff', JSON.stringify(saved));
+      } catch (err) {}
+    });
   }
 
+  applyHostCopy();
   bind();
   warmPricing(true);
 })();

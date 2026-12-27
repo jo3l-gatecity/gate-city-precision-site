@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Instant estimate draft | Gate City Precision</title>
-  <meta name="description" content="Draft instant-quote wizard for Gate City Precision. Placeholder pricing only. Joel confirms every quote.">
-  <meta name="robots" content="noindex, nofollow">
+  <title>Instant estimate | Gate City Precision</title>
+  <meta name="description" content="Instant machining estimate from Gate City Precision. Joel confirms every quote.">
+  <meta name="robots" content="index, follow" id="robots-meta">
   <meta name="theme-color" content="#101418">
   <link rel="icon" href="../favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -43,7 +43,7 @@
     </div>
   </header>
 
-  <div class="draft-banner" role="status">Draft – placeholder pricing</div>
+  <div class="draft-banner" id="draft-banner" role="status" hidden>Draft – placeholder pricing</div>
 
   <main id="main" class="quote-main">
     <div class="wrap quote-wrap">
@@ -98,7 +98,7 @@
                 <h2 id="step-tolerance-title">Tolerance</h2>
                 <label class="choice"><input type="radio" name="tolerance" value="standard" checked> Standard ±0.005 in</label>
                 <label class="choice"><input type="radio" name="tolerance" value="tight"> Tight, tighter than ±0.005 in</label>
-                <p class="help">Tight tolerances are flagged for manual review. This draft will not show an instant price for them.</p>
+                <p class="help">Tight tolerances need a hand quote. This page will not show an instant price for them.</p>
               </section>
 
               <section class="step-panel" data-step="finish" hidden aria-labelledby="step-finish-title">
@@ -176,7 +176,7 @@
               <div class="step-actions">
                 <button type="button" class="button button-quiet" id="back-step">Back</button>
                 <button type="button" class="button" id="next-step">Next</button>
-                <button type="submit" class="button" id="send-review" hidden>Send for review</button>
+                <button type="submit" class="button" id="send-review" hidden>Continue</button>
               </div>
             </form>
           </div>
@@ -192,12 +192,19 @@
       </section>
 
       <section class="confirm-stage" id="confirm-stage" hidden aria-labelledby="confirm-heading">
-        <h2 id="confirm-heading">Dry-run confirmation</h2>
-        <p>Joel will review this estimate and reply within 1 business day.</p>
-        <dl class="confirm-summary" id="confirm-summary"></dl>
+        <h2 id="confirm-heading">Estimate ready</h2>
+        <p id="confirm-lead">This estimate has not been sent to Joel yet.</p>
+        <pre class="estimate-summary" id="estimate-summary" tabindex="0"></pre>
+        <div class="confirm-actions">
+          <button type="button" class="button button-quiet" id="copy-estimate">Copy estimate</button>
+          <a class="button" id="send-to-joel" href="../index.html?quote=1">Send to Joel with Request a Quote</a>
+        </div>
+        <p class="copy-status" id="copy-status" hidden></p>
+        <p id="handoff-note">Attach your CAD file and paste your estimate so Joel can confirm the price within 1 business day.</p>
+        <dl class="confirm-summary" id="confirm-summary" hidden></dl>
         <pre class="payload-view" id="payload-view" tabindex="0" hidden></pre>
         <p class="apps-script-note" id="apps-script-note" hidden></p>
-        <button type="button" class="button" id="start-over">Start another estimate</button>
+        <button type="button" class="button button-quiet" id="start-over">Start another estimate</button>
       </section>
     </div>
   </main>

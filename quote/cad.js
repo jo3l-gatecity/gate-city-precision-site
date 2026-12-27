@@ -219,7 +219,7 @@
       suggestedProcess: 'mill',
       radiusRatio: ratio,
       reason: isRound
-        ? 'This part looks round, so Joel will review the best way to make it and get back to you within one business day.'
+        ? 'This part looks round, so it needs a hand quote. Continue and send it to Joel with Request a Quote.'
         : 'Milling only keeps the instant estimate.'
     };
   }

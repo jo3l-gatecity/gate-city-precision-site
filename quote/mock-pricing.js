@@ -48,12 +48,12 @@
     }
     if (payload.looksRound || payload.looks_round) {
       reasons.push('looks_round');
-      messages.push('This part looks round, so Joel will review the best way to make it and get back to you within one business day.');
+      messages.push('This part looks round, so it needs a hand quote. Continue and send it to Joel with Request a Quote.');
     }
     var bbox = payload.measurements && payload.measurements.bboxIn;
     if (bbox && Math.max(bbox[0], bbox[1], bbox[2]) > 21) {
       reasons.push('oversize');
-      messages.push('This part is larger than our machine can hold, so Joel will review it.');
+      messages.push('This part is larger than our machine can hold, so it needs a hand quote.');
     }
 
     var result = {

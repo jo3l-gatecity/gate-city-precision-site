@@ -426,6 +426,35 @@
   color: var(--muted);
 }
 
+.estimate-summary {
+  overflow: auto;
+  margin: 1rem 0;
+  padding: 0.9rem;
+  background: #0b0e12;
+  border: 1px solid var(--line);
+  color: #d7e0e7;
+  font-family: var(--mono);
+  font-size: 0.92rem;
+  white-space: pre-wrap;
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0.8rem 0;
+}
+
+.confirm-actions .button {
+  text-decoration: none;
+}
+
+.copy-status,
+#handoff-note {
+  margin: 0.6rem 0 1rem;
+  color: var(--muted);
+}
+
 .confirm-summary {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -289,7 +289,8 @@ async function runViewport(browser, width, height, tag) {
   const payload = await text(page, '#payload-view');
   record(tag + ' ITAR payload omits CAD and keeps the flag', /"itar_cui": true/.test(payload) && /"itarCui": "yes"/.test(payload) && /"files": \[\]/.test(payload) && /"fileName": ""/.test(payload) && !/clock_template/.test(payload), payload.slice(0, 180));
   const confirmText = await page.$eval('#confirm-stage', (el) => el.innerText);
-  record(tag + ' confirmation hides payload and internal notes', !/instant-quote-wizard-draft/.test(confirmText) && !/Apps Script/.test(confirmText) && /Joel will review this estimate/.test(confirmText), confirmText.slice(0, 180));
+  const handoffHref = await page.$eval('#send-to-joel', (el) => el.getAttribute('href'));
+  record(tag + ' estimate ready handoff', /estimate ready/i.test(confirmText) && /has not been sent to Joel yet/.test(confirmText) && /Copy estimate/.test(confirmText) && /Send to Joel with Request a Quote/.test(confirmText) && /Do not upload the controlled CAD file/.test(confirmText) && /\$[0-9]/.test(confirmText) && handoffHref === '../index.html?quote=1' && !/dry-run/i.test(confirmText) && !/Joel will review this estimate/.test(confirmText) && !/instant-quote-wizard-draft/.test(confirmText) && !/Apps Script/.test(confirmText), confirmText.slice(0, 400));
   record(tag + ' dry-run confirmation', /instant-quote-wizard-draft/.test(payload) && /"dryRun": true/.test(payload) && /"enableSubmit": false/.test(payload), payload.slice(0, 120));
   record(tag + ' payload has contact', /buyer@example.com/.test(payload) && /Test Buyer/.test(payload));
   record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin": null/.test(payload) && /"estimatedOperationCount": null/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload) && /"has_3d_surfacing":/.test(payload) && /"freeform_area_in2":/.test(payload) && /"planar_faces":/.test(payload), payload.slice(0, 200));
@@ -304,7 +305,7 @@ async function runViewport(browser, width, height, tag) {
   await upload(page, path.join(FIXTURES, 'turned_bushing.step'));
   const bushingEstimate = await text(page, '#estimate-body');
   const bushingMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
-  record(tag + ' bushing routed to review', /hand quote/i.test(bushingEstimate) && /This part looks round, so Joel will review the best way to make it and get back to you within one business day\./.test(bushingEstimate), bushingEstimate.slice(0, 220) + ' | ' + bushingMeasures.join(' | '));
+  record(tag + ' bushing routed to review', /hand quote/i.test(bushingEstimate) && /This part looks round, so it needs a hand quote/.test(bushingEstimate) && !/Joel will review/.test(bushingEstimate), bushingEstimate.slice(0, 220) + ' | ' + bushingMeasures.join(' | '));
   if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_06_bushing_review.png');
 
   // Large part
@@ -360,6 +361,16 @@ async function runProductionHost(browser) {
   const mockLoaded = await page.evaluate(() => !!window.GCP_FAKE_PRICING || !!document.querySelector('script[src="mock-pricing.js"]'));
   record('production host is gatecityprecision.com', host === 'gatecityprecision.com', host);
   record('production host does not load the mock script', mockLoaded === false, String(mockLoaded));
+  const productionCopy = await page.evaluate(() => ({
+    bannerHidden: document.getElementById('draft-banner').hidden,
+    text: document.body.innerText,
+    title: document.title
+  }));
+  record(
+    'production host hides draft and dry-run wording',
+    productionCopy.bannerHidden && !/Draft/.test(productionCopy.text) && !/placeholder pricing/i.test(productionCopy.text) && !/dry-run/i.test(productionCopy.text) && !/draft/i.test(productionCopy.title),
+    productionCopy.title + ' | banner hidden ' + productionCopy.bannerHidden
+  );
 
   await upload(page, path.join(FIXTURES, 'clock_template.step'));
   await waitEstimate(page);
@@ -381,7 +392,7 @@ async function runProductionHost(browser) {
   const mockStillAbsent = await page.evaluate(() => !window.GCP_FAKE_PRICING);
   record(
     'production failing endpoint shows review with no price or mock',
-    mockStillAbsent && /Send for review/.test(failed) && /We'll review your part and send a price within one business day\./.test(failed) && !/\$[0-9]/.test(failed) && !/mock/i.test(failed),
+    mockStillAbsent && /Price not available/.test(failed) && /could not be priced here/.test(failed) && !/Joel will review/.test(failed) && !/\$[0-9]/.test(failed) && !/mock/i.test(failed),
     failed.slice(0, 220)
   );
   await page.close();
