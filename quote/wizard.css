@@ -375,8 +375,30 @@
 }
 
 .calculating {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
   margin: 0.4rem 0;
   color: var(--accent);
+}
+
+.spinner {
+  width: 0.9rem;
+  height: 0.9rem;
+  border: 2px solid rgba(240, 194, 122, 0.25);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: quote-spin 0.8s linear infinite;
+}
+
+.stale-price {
+  margin-top: 0.6rem;
+  opacity: 0.38;
+  pointer-events: none;
+}
+
+@keyframes quote-spin {
+  to { transform: rotate(360deg); }
 }
 
 .manual-box {

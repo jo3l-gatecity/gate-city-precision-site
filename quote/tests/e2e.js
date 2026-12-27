@@ -40,7 +40,7 @@ async function waitEstimate(page) {
     const wizard = document.getElementById('wizard-stage');
     if (!wizard || wizard.hidden) return true;
     const body = document.getElementById('estimate-body');
-    return body && body.textContent && !/Calculating estimate/.test(body.textContent);
+    return body && body.textContent && !/Calculating your price/.test(body.textContent) && !/Calculating estimate/.test(body.textContent);
   }, { timeout: 15000 });
 }
 
@@ -82,7 +82,7 @@ async function fillContact(page, overrides) {
 }
 
 async function reset(page) {
-  await page.goto(BASE, { waitUntil: 'networkidle0' });
+  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#dropzone');
 }
 
@@ -321,7 +321,7 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' IGES block parses', /2\.000/.test(igesMeasures[0]) && /1\.500/.test(igesMeasures[0]), igesMeasures.join(' | '));
 
   await reset(page);
-  await page.goto(PAGE, { waitUntil: 'networkidle0' });
+  await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
   await upload(page, path.join(FIXTURES, 'clock_template.step'));
   await waitEstimate(page);
   const fallback = await text(page, '#estimate-body');
@@ -333,7 +333,7 @@ async function runViewport(browser, width, height, tag) {
     apply();
     document.addEventListener('DOMContentLoaded', apply);
   });
-  await page.goto(PAGE, { waitUntil: 'networkidle0' });
+  await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
   await page.evaluate(() => { window.GCP_QUOTE_SETTINGS.PRICING_ENDPOINT = ''; });
   await upload(page, path.join(FIXTURES, 'clock_template.step'));
   await waitEstimate(page);
@@ -355,7 +355,7 @@ async function runProductionHost(browser) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1440, height: 1100, deviceScaleFactor: 1 });
   const production = 'http://gatecityprecision.com:8080/quote/';
-  await page.goto(production, { waitUntil: 'networkidle0' });
+  await page.goto(production, { waitUntil: 'domcontentloaded' });
   const host = await page.evaluate(() => location.hostname);
   const mockLoaded = await page.evaluate(() => !!window.GCP_FAKE_PRICING || !!document.querySelector('script[src="mock-pricing.js"]'));
   record('production host is gatecityprecision.com', host === 'gatecityprecision.com', host);
@@ -365,12 +365,12 @@ async function runProductionHost(browser) {
   await waitEstimate(page);
   const empty = await text(page, '#estimate-body');
   record(
-    'production empty endpoint shows review with no price or mock',
-    /Send for review/.test(empty) && /We'll review your part and send a price within one business day\./.test(empty) && !/\$[0-9]/.test(empty) && !/mock/i.test(empty) && !/cycle time/i.test(empty),
+    'production configured endpoint shows the live price and no mock',
+    /\$325\.20/.test(empty) && !/mock/i.test(empty) && !/cycle time/i.test(empty) && !/Calculating/.test(empty),
     empty.slice(0, 220)
   );
 
-  await page.goto(production, { waitUntil: 'networkidle0' });
+  await page.goto(production, { waitUntil: 'domcontentloaded' });
   await page.evaluate(() => {
     window.GCP_QUOTE_SETTINGS.PRICING_ENDPOINT = 'http://127.0.0.1:9/';
     window.GCP_QUOTE_SETTINGS.PRICING_TIMEOUT_MS = 1500;

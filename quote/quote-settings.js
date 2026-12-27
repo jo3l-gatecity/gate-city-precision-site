@@ -13,7 +13,7 @@
     // Private pricing web app deployed by Joel. The URL exposes no rates.
     PRICING_ENDPOINT: 'https://script.google.com/macros/s/AKfycbzgkeYKFz0ZkR9TuFE0rMYoQwXvvbKy6jziso5Wdl9rb39V7kY_QumUoxntlOL-g3i93g/exec',
     PRICING_TIMEOUT_MS: 15000,
-    PRICING_DEBOUNCE_MS: 450,
+    PRICING_DEBOUNCE_MS: 400,
 
     MAX_CAD_BYTES: 50 * 1024 * 1024,
     MAX_DRAWING_BYTES: 15 * 1024 * 1024,

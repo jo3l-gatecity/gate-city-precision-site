@@ -8,6 +8,10 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   var cad = window.GCPCad;
   var estimateTimer = null;
   var estimateSeq = 0;
+  var estimateAbort = null;
+  var priceCache = {};
+  var lastWarmAt = 0;
+  var lastPricedHtml = '';
   var lastEstimate = {
     manual: true,
     reasons: [],
@@ -271,7 +275,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     lastEstimate = estimate;
     var html = '';
     if (estimate.calculating) {
-      html += '<p class="calculating">Calculating estimate…</p>';
+      html += '<div class="calculating" role="status"><span class="spinner" aria-hidden="true"></span> Calculating your price…</div>';
+      if (lastPricedHtml) html += '<div class="stale-price" aria-hidden="true">' + lastPricedHtml + '</div>';
     } else if (estimate.manual) {
       var messages = estimate.messages && estimate.messages.length ? estimate.messages : ['Joel will review this part and get back to you within one business day.'];
       html += '<div class="manual-box"><strong>' + (estimate.unavailable ? 'Send for review' : 'This part needs a hand quote') + '</strong><ul>';
@@ -307,8 +312,21 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       html += '<p>Upload a part to see an estimate.</p>';
     }
     els.estimateBody.innerHTML = html;
+    if (!estimate.calculating && estimate.current) lastPricedHtml = html;
     renderQtyPressed();
     return estimate;
+  }
+
+  function warmPricing(force) {
+    var endpoint = config.PRICING_ENDPOINT || '';
+    if (!endpoint) return;
+    if (!force && lastWarmAt && Date.now() - lastWarmAt < 5 * 60 * 1000) return;
+    lastWarmAt = Date.now();
+    fetch(endpoint, { method: 'GET' }).catch(function () {});
+  }
+
+  function priceCacheKey(payload) {
+    return JSON.stringify(payload);
   }
 
   function pricingRequestBody() {
@@ -374,6 +392,14 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   function requestEstimate() {
     var seq = ++estimateSeq;
+    var payload = pricingRequestBody();
+    var cacheKey = priceCacheKey(payload);
+    if (priceCache[cacheKey]) {
+      if (estimateAbort) estimateAbort.abort();
+      estimateAbort = null;
+      return Promise.resolve(renderEstimate(priceCache[cacheKey]));
+    }
+    if (estimateAbort) estimateAbort.abort();
     var endpoint = pricingEndpoint();
     if (!endpoint) {
       var host = window.location.hostname;
@@ -383,39 +409,55 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       return loadPreviewMock().then(function (ready) {
         if (seq !== estimateSeq) return lastEstimate;
         if (!ready) return renderEstimate(fallbackEstimate());
-        return renderEstimate(normalizePricingResponse(window.GCP_FAKE_PRICING.fakePrice(pricingRequestBody())));
+        var mockEstimate = normalizePricingResponse(window.GCP_FAKE_PRICING.fakePrice(payload));
+        priceCache[cacheKey] = mockEstimate;
+        return renderEstimate(mockEstimate);
       });
     }
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    estimateAbort = controller;
     var timer = setTimeout(function () {
       if (controller) controller.abort();
-    }, config.PRICING_TIMEOUT_MS || 8000);
+    }, config.PRICING_TIMEOUT_MS || 15000);
     return fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(pricingRequestBody()),
+      body: JSON.stringify(payload),
       signal: controller ? controller.signal : undefined
     }).then(function (response) {
       if (!response.ok) throw new Error('Pricing request failed');
       return response.json();
     }).then(function (data) {
       if (seq !== estimateSeq) return lastEstimate;
-      return renderEstimate(normalizePricingResponse(data));
+      var estimate = normalizePricingResponse(data);
+      if (!estimate.unavailable) priceCache[cacheKey] = estimate;
+      return renderEstimate(estimate);
     }).catch(function () {
       if (seq !== estimateSeq) return lastEstimate;
       return renderEstimate(fallbackEstimate());
     }).then(function (estimate) {
       clearTimeout(timer);
+      if (estimateAbort === controller) estimateAbort = null;
       return estimate;
     });
   }
 
   function updateEstimate() {
+    var payload = pricingRequestBody();
+    var cached = priceCache[priceCacheKey(payload)];
+    if (cached) {
+      if (estimateTimer) clearTimeout(estimateTimer);
+      estimateTimer = null;
+      estimateSeq += 1;
+      if (estimateAbort) estimateAbort.abort();
+      estimateAbort = null;
+      return renderEstimate(cached);
+    }
     renderEstimate({ calculating: true, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
     if (estimateTimer) clearTimeout(estimateTimer);
     estimateTimer = setTimeout(function () {
       requestEstimate();
-    }, config.PRICING_DEBOUNCE_MS || 450);
+    }, config.PRICING_DEBOUNCE_MS || 400);
     return lastEstimate;
   }
 
@@ -700,6 +742,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     }
 
     state.file = file;
+    warmPricing(false);
     els.parseStatus.hidden = false;
     els.parseStatus.textContent = 'Opening ' + file.name + '…';
 
@@ -722,7 +765,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       els.wizardStage.hidden = false;
       els.confirmStage.hidden = true;
       goToStep(0);
-      updateEstimate();
+      renderEstimate({ calculating: true, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
+      requestEstimate();
       hide(els.parseStatus);
     } catch (err) {
       state.parseFailed = true;
@@ -999,4 +1043,5 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   }
 
   bind();
+  warmPricing(true);
 })();
