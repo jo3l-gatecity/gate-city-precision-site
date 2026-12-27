@@ -1,0 +1,441 @@
+#!/usr/bin/env node
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+const puppeteer = require('/tmp/quote-e2e/node_modules/puppeteer-core');
+
+const MOCK = process.env.MOCK_PRICING_URL || 'http://127.0.0.1:8091/';
+const PAGE = process.env.QUOTE_URL || 'http://127.0.0.1:8080/quote/';
+const BASE = PAGE + (PAGE.indexOf('?') === -1 ? '?' : '&') + 'pricing=' + encodeURIComponent(MOCK);
+const FIXTURES = '/workspace/test-fixtures';
+const ARTIFACTS = '/opt/cursor/artifacts';
+const CHROME = '/usr/bin/google-chrome';
+
+const results = [];
+function record(name, ok, detail) {
+  results.push({ name, ok, detail: detail || '' });
+  console.log((ok ? 'PASS' : 'FAIL') + '  ' + name + (detail ? ' — ' + detail : ''));
+}
+
+async function shot(page, name) {
+  const file = path.join(ARTIFACTS, name);
+  await page.screenshot({ path: file, fullPage: true });
+  return file;
+}
+
+async function upload(page, filePath) {
+  const input = await page.$('#cad-file');
+  await input.uploadFile(filePath);
+  await page.waitForFunction(() => {
+    const wizard = document.getElementById('wizard-stage');
+    const err = document.getElementById('upload-error');
+    return (wizard && !wizard.hidden) || (err && !err.hidden);
+  }, { timeout: 30000 });
+}
+
+async function waitEstimate(page) {
+  await page.waitForFunction(() => {
+    const wizard = document.getElementById('wizard-stage');
+    if (!wizard || wizard.hidden) return true;
+    const body = document.getElementById('estimate-body');
+    return body && body.textContent && !/Calculating your price/.test(body.textContent) && !/Calculating estimate/.test(body.textContent);
+  }, { timeout: 15000 });
+}
+
+async function text(page, selector) {
+  if (selector === '#estimate-body') await waitEstimate(page);
+  return page.$eval(selector, (el) => el.textContent.trim());
+}
+
+async function visible(page, selector) {
+  return page.$eval(selector, (el) => !el.hidden && el.offsetParent !== null || (!el.hidden && getComputedStyle(el).display !== 'none'));
+}
+
+async function clickNext(page) {
+  await page.$eval('#next-step', (el) => el.click());
+}
+
+async function clickSel(page, selector) {
+  await page.$eval(selector, (el) => {
+    el.scrollIntoView({ block: 'center' });
+    el.click();
+  });
+}
+
+async function fillContact(page, overrides) {
+  const data = Object.assign({
+    name: 'Test Buyer',
+    company: 'Example Co',
+    email: 'buyer@example.com',
+    phone: '603-555-0100',
+    itar: 'no'
+  }, overrides || {});
+  await page.$eval('#contact-name', (el, value) => { el.value = value; }, data.name);
+  await page.$eval('#contact-company', (el, value) => { el.value = value; }, data.company);
+  await page.$eval('#contact-email', (el, value) => { el.value = value; }, data.email);
+  await page.$eval('#contact-phone', (el, value) => { el.value = value; }, data.phone);
+  if (data.itar) {
+    await clickSel(page, 'input[name="itarCui"][value="' + data.itar + '"]');
+  }
+}
+
+async function reset(page) {
+  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#dropzone');
+}
+
+async function runViewport(browser, width, height, tag) {
+  const page = await browser.newPage();
+  await page.setViewport({ width, height, deviceScaleFactor: 1 });
+  const posts = [];
+  page.on('request', (req) => {
+    if (req.method() === 'POST') posts.push(req.url());
+  });
+  page.on('pageerror', (err) => {
+    record(tag + ' pageerror', false, String(err));
+  });
+
+  await reset(page);
+  const banner = await text(page, '.draft-banner');
+  record(tag + ' draft banner', banner === 'Draft – placeholder pricing', banner);
+  await shot(page, tag + '_01_upload.png');
+
+  // Bad files
+  await upload(page, path.join(FIXTURES, 'renamed_text.step'));
+  let err = await text(page, '#upload-error');
+  record(tag + ' renamed txt rejected', /does not look like a STEP file/i.test(err), err);
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'photo.jpg'));
+  err = await text(page, '#upload-error');
+  record(tag + ' jpg rejected', /not a STEP or IGES file/i.test(err), err);
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'renamed_photo.step'));
+  err = await text(page, '#upload-error');
+  record(tag + ' renamed jpg rejected', /does not look like a STEP file/i.test(err), err);
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'corrupt.step'));
+  const wizardVisible = await page.$eval('#wizard-stage', (el) => !el.hidden);
+  const estimate = await text(page, '#estimate-body');
+  record(tag + ' corrupt STEP manual quote', wizardVisible && /hand quote/i.test(estimate) && /could not be opened/i.test(estimate), estimate.slice(0, 180));
+  if (tag === 'desktop') await shot(page, 'desktop_manual_corrupt.png');
+
+  // Clock part
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await page.waitForSelector('#viewer');
+  const measures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
+  record(tag + ' clock dimensions', /3\.300/.test(measures[0]) && /1\.000/.test(measures[0]), measures.join(' | '));
+  record(tag + ' clock volume', /7\.31/.test(measures[1]), measures[1]);
+  record(tag + ' part panel hides face count and surface area', measures.length === 2 && !/face/i.test(measures.join(' ')) && !/surface area/i.test(measures.join(' ')), measures.join(' | '));
+  const processChoiceGone = await page.$('input[name="process"]') === null;
+  const processNote = await page.$eval('.process-pick', (el) => el.textContent);
+  record(tag + ' process choice removed', processChoiceGone && /CNC milling/.test(processNote) && !/Turning or lathe/.test(processNote) && !/Request a Quote/.test(processNote), processNote.trim());
+  const priceText = await text(page, '#estimate-body');
+  record(tag + ' clock estimate shown', /per part/.test(priceText) && !/cycle time/i.test(priceText) && !/operations/.test(priceText), priceText.slice(0, 200));
+  record(tag + ' clock is not flagged for 3D surfacing', !/3D surfaces detected/.test(priceText), priceText.slice(0, 180));
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'filleted_block.step'));
+  const filletedPrice = await text(page, '#estimate-body');
+  record(tag + ' filleted block stays prismatic', /per part/.test(filletedPrice) && !/3D surfaces detected/.test(filletedPrice), filletedPrice.slice(0, 180));
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'sculpted_dome.step'));
+  const sculptedPrice = await text(page, '#estimate-body');
+  record(tag + ' sculpted dome gets an instant surfacing estimate', /per part/.test(sculptedPrice) && /3D surfaces detected\./.test(sculptedPrice) && !/surfacing time/.test(sculptedPrice) && !/hand quote/i.test(sculptedPrice), sculptedPrice.slice(0, 220));
+  await shot(page, tag + '_surfacing_estimate.png');
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  const disclaimer = await text(page, '.estimate-disclaimer');
+  record(tag + ' exact disclaimer', disclaimer === 'Estimate only, Joel confirms the final price within 1 business day.', disclaimer);
+  await shot(page, tag + '_02_preview_estimate.png');
+
+  // Every material
+  const titaniumLabel = await page.$eval('input[name="material"][value="titanium"] + span', (el) => el.textContent.trim());
+  record(tag + ' titanium label is just Titanium', titaniumLabel === 'Titanium', titaniumLabel);
+  const materials = ['al-6061', 'al-7075', 'ss-303', 'ss-304', 'ss-174', 'delrin', 'titanium'];
+  const materialPrices = {};
+  for (const id of materials) {
+    await page.$eval('input[name="material"][value="' + id + '"]', (el) => el.click());
+    const body = await text(page, '#estimate-body');
+    record(tag + ' material ' + id + ' priced', /per part/.test(body) && !/hand quote/i.test(body), body.slice(0, 80));
+    const each = body.match(/About \$([0-9.]+) each/);
+    materialPrices[id] = each ? Number(each[1]) : NaN;
+  }
+  const uniqueMaterialPrices = new Set(Object.values(materialPrices));
+  record(tag + ' material prices differ', uniqueMaterialPrices.size === materials.length, JSON.stringify(materialPrices));
+  record(
+    tag + ' aluminum is cheapest and titanium is dearest',
+    materialPrices['al-6061'] < materialPrices['al-7075'] &&
+      materialPrices['al-7075'] < materialPrices.titanium &&
+      materials.every((id) => id === 'titanium' || materialPrices[id] < materialPrices.titanium) &&
+      materials.every((id) => id.indexOf('al-') === 0 || materialPrices[id] > materialPrices['al-6061']),
+    JSON.stringify(materialPrices)
+  );
+  await clickSel(page, 'input[name="material"][value="al-6061"]');
+
+  await clickNext(page);
+    await clickSel(page, 'input[name="tolerance"][value="tight"]');
+  let body = await text(page, '#estimate-body');
+  record(tag + ' tight tolerance manual', /hand quote/i.test(body) && /Tighter than/.test(body) || /tighter than/.test(body), body.slice(0, 140));
+  await clickSel(page, 'input[name="tolerance"][value="standard"]');
+  body = await text(page, '#estimate-body');
+  record(tag + ' standard tolerance priced', /per part/.test(body), body.slice(0, 80));
+
+  await clickNext(page);
+  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_08_finish.png');
+  const finishChoices = await page.$$eval('input[name="finish"]', (els) => els.map((el) => el.value));
+  record(tag + ' finish choices are the four remaining options', finishChoices.join(',') === 'as-machined,bead-blast,anodize-clear,anodize-black', finishChoices.join(','));
+  const removedFinish = await page.$('#finish-special, #finish-anodize, input[name="anodizeColor"][value="gold"]');
+  record(tag + ' removed finish options are gone', !removedFinish);
+  const finishHelp = await page.$eval('[data-step="finish"]', (el) => el.textContent);
+  record(tag + ' other-finish line stays', /Need another finish\? Use Request a Quote\./.test(finishHelp), finishHelp.trim().slice(0, 160));
+  await clickSel(page, 'input[name="finish"][value="bead-blast"]');
+  body = await text(page, '#estimate-body');
+  record(tag + ' bead blast priced', /per part/.test(body) && /Bead blast/.test(body), body.slice(0, 160));
+  await clickSel(page, 'input[name="finish"][value="anodize-clear"]');
+  body = await text(page, '#estimate-body');
+  record(tag + ' clear anodize priced', /per part/.test(body) && /anodize clear/.test(body), body.slice(0, 160));
+  await clickSel(page, 'input[name="finish"][value="anodize-black"]');
+  body = await text(page, '#estimate-body');
+  record(tag + ' black anodize priced', /per part/.test(body) && /anodize black/.test(body), body.slice(0, 160));
+  await clickSel(page, 'input[name="finish"][value="as-machined"]');
+  body = await text(page, '#estimate-body');
+  record(tag + ' as-machined restores base price', /per part/.test(body) && !/Bead blast/.test(body) && !/anodize/.test(body), body.slice(0, 80));
+
+  await clickNext(page);
+  await clickSel(page, '#addon-dimensional');
+  body = await text(page, '#estimate-body');
+  let drawingShown = await page.$eval('#drawing-field', (el) => !el.hidden);
+  record(tag + ' dimensional report priced and shows drawing', drawingShown && /per part/.test(body) && /Dimensional inspection report/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
+  await clickSel(page, '#next-step');
+  const drawingErr = await text(page, '#drawing-error');
+  record(tag + ' drawing required for dimensional report', /drawing PDF/i.test(drawingErr), drawingErr);
+  const drawingInput = await page.$('#drawing-file');
+  await drawingInput.uploadFile(path.join(FIXTURES, 'drawing.pdf'));
+  await page.waitForFunction(() => !document.getElementById('drawing-ok').hidden);
+  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_03_addons_drawing.png');
+
+  await clickSel(page, '#addon-dimensional');
+  await clickSel(page, '#addon-coc');
+  drawingShown = await page.$eval('#drawing-field', (el) => !el.hidden);
+  body = await text(page, '#estimate-body');
+  record(tag + ' certificate alone needs no drawing', !drawingShown && /Certificate of Conformance/.test(body), body.slice(0, 160));
+  await clickSel(page, '#addon-coc');
+  await clickSel(page, '#addon-fai');
+  body = await text(page, '#estimate-body');
+  record(tag + ' FAI priced', /per part/.test(body) && /AS9102/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
+  const removedAddons = await page.$('#addon-100, #addon-cmm');
+  record(tag + ' removed quality add-ons are gone', !removedAddons);
+  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_03_addons_drawing.png');
+  await clickSel(page, '#addon-fai');
+  body = await text(page, '#estimate-body');
+  record(tag + ' add-ons cleared restores price', /per part/.test(body), body.slice(0, 80));
+
+  await clickNext(page);
+  for (const qty of [1, 5, 10, 25, 50, 7]) {
+    await page.$eval('#quantity', (el, value) => {
+      el.value = String(value);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, qty);
+    body = await text(page, '#estimate-body');
+    record(tag + ' quantity ' + qty, body.indexOf('for ' + qty) !== -1, body.slice(0, 100));
+  }
+  await page.$eval('#quantity', (el) => {
+    el.value = '150';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  body = await text(page, '#estimate-body');
+  record(tag + ' quantity 150 gets an instant price', /per part/.test(body) && /for 150/.test(body) && !/hand quote/i.test(body), body.slice(0, 120));
+  await page.$eval('#quantity', (el) => {
+    el.value = '1';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await clickSel(page, 'input[name="leadTime"][value="rush"]');
+  const rushPrice = await text(page, '#estimate-body');
+  await clickSel(page, 'input[name="leadTime"][value="standard"]');
+  const stdPrice = await text(page, '#estimate-body');
+  record(tag + ' rush changes price', rushPrice !== stdPrice, rushPrice.slice(0, 80) + ' vs ' + stdPrice.slice(0, 80));
+
+  await clickNext(page);
+  await clickSel(page, '#send-review');
+  let contactErr = await text(page, '#contact-error');
+  record(tag + ' contact validation empty', /Please fill in/i.test(contactErr), contactErr);
+
+  await fillContact(page, { email: 'not-an-email', itar: '' });
+  await clickSel(page, '#send-review');
+  contactErr = await text(page, '#contact-error');
+  record(tag + ' contact validation bad email / missing ITAR', /Please fill in/i.test(contactErr), contactErr);
+
+  await page.$eval('#contact-email', (el) => { el.value = 'buyer@example.com'; });
+  await page.$eval('#contact-name', (el) => { if (!el.value) el.value = 'Test Buyer'; });
+  await page.$eval('#contact-company', (el) => { if (!el.value) el.value = 'Example Co'; });
+  await page.$eval('#contact-phone', (el) => { if (!el.value) el.value = '603-555-0100'; });
+  await clickSel(page, 'input[name="itarCui"][value="yes"]');
+  body = await text(page, '#estimate-body');
+  const itarBlock = await page.$eval('#itar-block', (el) => !el.hidden);
+  record(tag + ' ITAR yes still shows a price', itarBlock && /per part/.test(body) && !/hand quote/i.test(body), body.slice(0, 160));
+  if (tag === 'desktop') await shot(page, 'desktop_itar_price.png');
+
+  await clickSel(page, '#send-review');
+  await page.waitForSelector('#confirm-stage:not([hidden])');
+  const payload = await text(page, '#payload-view');
+  record(tag + ' ITAR payload omits CAD and keeps the flag', /"itar_cui": true/.test(payload) && /"itarCui": "yes"/.test(payload) && /"files": \[\]/.test(payload) && /"fileName": ""/.test(payload) && !/clock_template/.test(payload), payload.slice(0, 180));
+  const confirmText = await page.$eval('#confirm-stage', (el) => el.innerText);
+  const handoffHref = await page.$eval('#send-to-joel', (el) => el.getAttribute('href'));
+  record(tag + ' estimate ready handoff', /estimate ready/i.test(confirmText) && /has not been sent to Joel yet/.test(confirmText) && /Copy estimate/.test(confirmText) && /Send to Joel with Request a Quote/.test(confirmText) && /Do not upload the controlled CAD file/.test(confirmText) && /\$[0-9]/.test(confirmText) && handoffHref === '../index.html?quote=1' && !/dry-run/i.test(confirmText) && !/Joel will review this estimate/.test(confirmText) && !/instant-quote-wizard-draft/.test(confirmText) && !/Apps Script/.test(confirmText), confirmText.slice(0, 400));
+  record(tag + ' dry-run confirmation', /instant-quote-wizard-draft/.test(payload) && /"dryRun": true/.test(payload) && /"enableSubmit": false/.test(payload), payload.slice(0, 120));
+  record(tag + ' payload has contact', /buyer@example.com/.test(payload) && /Test Buyer/.test(payload));
+  record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin": null/.test(payload) && /"estimatedOperationCount": null/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload) && /"has_3d_surfacing":/.test(payload) && /"freeform_area_in2":/.test(payload) && /"planar_faces":/.test(payload), payload.slice(0, 200));
+  await shot(page, tag + '_04_dry_run.png');
+
+  const livePosts = posts.filter((url) => /script\.google\.com/.test(url));
+  record(tag + ' no POST to the live quote script while ENABLE_SUBMIT false', livePosts.length === 0, livePosts.join(', ') || 'no live posts');
+  record(tag + ' pricing requests went to the fake mock', posts.some((url) => url.indexOf('8091') !== -1), posts.slice(0, 3).join(', '));
+
+  // Round part is routed to review. CNC milling is the only process.
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'turned_bushing.step'));
+  const bushingEstimate = await text(page, '#estimate-body');
+  const bushingMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
+  record(tag + ' bushing routed to review', /hand quote/i.test(bushingEstimate) && /This part looks round, so it needs a hand quote/.test(bushingEstimate) && !/Joel will review/.test(bushingEstimate), bushingEstimate.slice(0, 220) + ' | ' + bushingMeasures.join(' | '));
+  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_06_bushing_review.png');
+
+  // Large part
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'large_plate.step'));
+  body = await text(page, '#estimate-body');
+  record(tag + ' large part manual envelope', /hand quote/i.test(body) && /larger than our machine can hold/.test(body) && !/VF-1/.test(body) && !/envelope/.test(body), body.slice(0, 180));
+  if (tag === 'desktop') await shot(page, 'desktop_manual_large.png');
+
+  // IGES optional
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'milled_block.igs'));
+  const igesMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
+  record(tag + ' IGES block parses', /2\.000/.test(igesMeasures[0]) && /1\.500/.test(igesMeasures[0]), igesMeasures.join(' | '));
+
+  await reset(page);
+  await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  const fallback = await text(page, '#estimate-body');
+  record(tag + ' configured endpoint does not show the mock notice', !/fake mock prices/.test(fallback) && !/mock/i.test(fallback), fallback.slice(0, 180));
+  await page.evaluateOnNewDocument(() => {
+    const apply = () => {
+      if (window.GCP_QUOTE_SETTINGS) window.GCP_QUOTE_SETTINGS.PRICING_ENDPOINT = '';
+    };
+    apply();
+    document.addEventListener('DOMContentLoaded', apply);
+  });
+  await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => { window.GCP_QUOTE_SETTINGS.PRICING_ENDPOINT = ''; });
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  const localhostMock = await text(page, '#estimate-body');
+  record(tag + ' localhost empty endpoint can still use the mock', /per part/.test(localhostMock) && /fake mock prices/.test(localhostMock), localhostMock.slice(0, 180));
+  await page.$eval('#next-step', (el) => el.click());
+  await page.$eval('#next-step', (el) => el.click());
+  for (const finish of ['bead-blast', 'anodize-clear', 'anodize-black']) {
+    await page.$eval('input[name="finish"][value="' + finish + '"]', (el) => el.click());
+    const finishBody = await text(page, '#estimate-body');
+    record(tag + ' preview ' + finish + ' shows fake price and finish line', /per part/.test(finishBody) && /fake mock prices/.test(finishBody) && /\$[0-9]/.test(finishBody) && !/hand quote/i.test(finishBody) && !/Send for review/.test(finishBody), finishBody.slice(0, 180));
+  }
+  if (tag === 'desktop') await shot(page, 'desktop_preview_finish_price.png');
+
+  await page.close();
+}
+
+async function runProductionHost(browser) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1440, height: 1100, deviceScaleFactor: 1 });
+  const production = 'http://gatecityprecision.com:8080/quote/';
+  await page.goto(production, { waitUntil: 'domcontentloaded' });
+  const host = await page.evaluate(() => location.hostname);
+  const mockLoaded = await page.evaluate(() => !!window.GCP_FAKE_PRICING || !!document.querySelector('script[src="mock-pricing.js"]'));
+  record('production host is gatecityprecision.com', host === 'gatecityprecision.com', host);
+  record('production host does not load the mock script', mockLoaded === false, String(mockLoaded));
+  const productionCopy = await page.evaluate(() => ({
+    bannerHidden: document.getElementById('draft-banner').hidden,
+    text: document.body.innerText,
+    title: document.title
+  }));
+  record(
+    'production host hides draft and dry-run wording',
+    productionCopy.bannerHidden && !/Draft/.test(productionCopy.text) && !/placeholder pricing/i.test(productionCopy.text) && !/dry-run/i.test(productionCopy.text) && !/draft/i.test(productionCopy.title),
+    productionCopy.title + ' | banner hidden ' + productionCopy.bannerHidden
+  );
+
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  const empty = await text(page, '#estimate-body');
+  record(
+    'production configured endpoint shows the live price and no mock',
+    /\$325\.20/.test(empty) && !/mock/i.test(empty) && !/cycle time/i.test(empty) && !/Calculating/.test(empty),
+    empty.slice(0, 220)
+  );
+
+  await page.goto(production, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => {
+    window.GCP_QUOTE_SETTINGS.PRICING_ENDPOINT = 'http://127.0.0.1:9/';
+    window.GCP_QUOTE_SETTINGS.PRICING_TIMEOUT_MS = 1500;
+  });
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  const failed = await text(page, '#estimate-body');
+  const mockStillAbsent = await page.evaluate(() => !window.GCP_FAKE_PRICING);
+  record(
+    'production failing endpoint shows review with no price or mock',
+    mockStillAbsent && /Price not available/.test(failed) && /could not be priced here/.test(failed) && !/Joel will review/.test(failed) && !/\$[0-9]/.test(failed) && !/mock/i.test(failed),
+    failed.slice(0, 220)
+  );
+  await page.close();
+}
+
+(async () => {
+  fs.mkdirSync(ARTIFACTS, { recursive: true });
+  const mock = spawn(process.execPath, [path.join(__dirname, 'mock-pricing-server.js')], {
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  await new Promise((resolve, reject) => {
+    const started = Date.now();
+    mock.stdout.on('data', () => resolve());
+    mock.on('error', reject);
+    const timer = setInterval(() => {
+      if (Date.now() - started > 4000) {
+        clearInterval(timer);
+        reject(new Error('fake mock did not start'));
+      }
+    }, 50);
+    mock.stdout.on('data', () => clearInterval(timer));
+  });
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    headless: 'new',
+    args: ['--no-sandbox', '--enable-webgl', '--ignore-gpu-blocklist', '--disable-gpu-sandbox', '--host-resolver-rules=MAP gatecityprecision.com 127.0.0.1, MAP www.gatecityprecision.com 127.0.0.1']
+  });
+  try {
+    await runViewport(browser, 1440, 1100, 'desktop');
+    await runViewport(browser, 390, 844, 'mobile');
+    await runProductionHost(browser);
+  } finally {
+    await browser.close();
+    mock.kill();
+  }
+  const failed = results.filter((r) => !r.ok);
+  fs.writeFileSync('/tmp/quote-e2e-results.json', JSON.stringify({ results, failed: failed.length }, null, 2));
+  console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed');
+  if (failed.length) {
+    failed.forEach((f) => console.log('FAILED: ' + f.name + ' — ' + f.detail));
+    process.exit(1);
+  }
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
