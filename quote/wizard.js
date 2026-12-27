@@ -142,6 +142,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (reasons.indexOf('oversize') !== -1 || /larger than/i.test(joined)) {
       messages.push('This part is larger than our machine can hold, so it needs a hand quote.');
     }
+    if (reasons.indexOf('setups_over_4') !== -1 || reasons.indexOf('undercut') !== -1) {
+      messages.push('This part needs a quick review by Joel. Continue and send it to Joel with Request a Quote.');
+    }
     if (!messages.length) {
       messages.push('This part needs a hand quote. Continue and send it to Joel with Request a Quote.');
     }
@@ -386,9 +389,21 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     return JSON.stringify(payload);
   }
 
+  // Side-detection fields for the pricing request. Nothing here is shown to the customer.
+  function sideDetectionFields(measurements) {
+    var sides = measurements && measurements.sides;
+    if (!sides || !(sides.machinedSideCount >= 1)) return null;
+    return {
+      machinedSideCount: sides.machinedSideCount,
+      setupsOver4: !!sides.setupsOver4,
+      hasUndercut: !!sides.hasUndercut,
+      detectionUncertain: !!sides.detectionUncertain
+    };
+  }
+
   function pricingRequestBody() {
     var options = currentOptions();
-    return {
+    var body = {
       measurements: options.measurements ? {
         bboxIn: options.measurements.bboxIn,
         volumeIn3: options.measurements.volumeIn3,
@@ -419,6 +434,14 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       leadTime: options.leadTime,
       itarCui: options.itarCui || ''
     };
+    var sides = sideDetectionFields(options.measurements);
+    if (sides && !options.parseFailed) {
+      body.machinedSideCount = sides.machinedSideCount;
+      body.setupsOver4 = sides.setupsOver4;
+      body.hasUndercut = sides.hasUndercut;
+      body.detectionUncertain = sides.detectionUncertain;
+    }
+    return body;
   }
 
   function normalizePricingResponse(data) {
@@ -1082,7 +1105,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var material = config.MATERIALS.filter(function (m) { return m.id === state.materialId; })[0];
     var summary = document.getElementById('estimate-summary').textContent;
     var current = estimate && estimate.current;
-    return {
+    var payload = {
       source: 'instant-quote-wizard',
       test: isTestSubmit(),
       name: document.getElementById('contact-name').value.trim(),
@@ -1118,6 +1141,11 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       volumeIn3: state.measurements ? Number(state.measurements.volumeIn3.toFixed(4)) : null,
       files: files
     };
+    // Internal note for Joel's email (printed in the structured payload). Never shown to the customer.
+    var submitSides = sideDetectionFields(state.measurements);
+    payload.machinedSideCount = submitSides ? submitSides.machinedSideCount : null;
+    payload.detectionUncertain = submitSides ? submitSides.detectionUncertain : null;
+    return payload;
   }
 
   async function requestThisQuote() {

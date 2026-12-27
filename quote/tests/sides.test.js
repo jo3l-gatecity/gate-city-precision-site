@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+'use strict';
+
+// Machined-side detection checks. No prices or rates here.
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const occtimportjs = require('../vendor/occt-import-js.js');
+const cad = require('../cad.js');
+const settings = require('../quote-settings.js');
+
+assert.strictEqual(settings.EDGE_BREAK_MAX_WIDTH_IN, 0.06);
+
+const PARTS = '/workspace/quote-tool/test-parts';
+const FIXTURES = '/workspace/test-fixtures';
+
+async function measure(file) {
+  const occt = await occtimportjs({ locateFile: (name) => path.join(__dirname, '../vendor', name) });
+  const result = occt.ReadStepFile(new Uint8Array(fs.readFileSync(file)), {
+    linearUnit: 'inch', linearDeflectionType: 'absolute_value', linearDeflection: 0.0005, angularDeflection: 0.3
+  });
+  assert.ok(result && result.meshes && result.meshes.length, file + ' did not parse');
+  return cad.measureMeshes(result.meshes);
+}
+
+let passed = 0;
+function check(name, fn) {
+  fn();
+  passed++;
+  console.log('PASS  ' + name);
+}
+
+(async () => {
+  const clock = await measure(path.join(FIXTURES, 'clock_template.step'));
+  const six = await measure(path.join(PARTS, 'six_sided_block.step'));
+  const one = await measure(path.join(PARTS, 'one_sided_plate.step'));
+  const chamfer = await measure(path.join(PARTS, 'corner_chamfer_block.step'));
+  const edge = await measure(path.join(PARTS, 'edge_broken_one_side.step'));
+  const through = await measure(path.join(PARTS, 'through_hole_plate.step'));
+  const tslot = await measure(path.join(PARTS, 'undercut_tslot_closed.step'));
+
+  check('clock detects 2 sides, top and bottom', () => {
+    assert.strictEqual(clock.sides.detectedSideCount, 2);
+    assert.strictEqual(clock.sides.machinedSideCount, 2);
+    assert.strictEqual(clock.sides.hasUndercut, false);
+    assert.strictEqual(clock.sides.detectionUncertain, false);
+  });
+  check('clock side detection stays within about 200 ms', () => {
+    assert.ok(clock.sides.debug.elapsedMs <= 250, String(clock.sides.debug.elapsedMs));
+  });
+  check('six-sided block detects 6 and is over 4', () => {
+    assert.strictEqual(six.sides.machinedSideCount, 6);
+    assert.strictEqual(six.sides.setupsOver4, true);
+  });
+  check('one-sided plate detects 1', () => assert.strictEqual(one.sides.machinedSideCount, 1));
+  check('corner chamfer block detects 1', () => assert.strictEqual(chamfer.sides.machinedSideCount, 1));
+  check('edge-broken block with features on one side detects 1', () => assert.strictEqual(edge.sides.machinedSideCount, 1));
+  check('plate with through holes detects 1', () => assert.strictEqual(through.sides.machinedSideCount, 1));
+  check('closed undercut T-slot is flagged', () => assert.strictEqual(tslot.sides.hasUndercut, true));
+  check('detection failure omits the side result', () => {
+    assert.throws(() => cad.detectMachinedSides([{}]));
+    assert.throws(() => cad.detectMachinedSides(null));
+  });
+  console.log(passed + ' side detection tests passed');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -51,6 +51,11 @@
       messages.push('This part looks round, so it needs a hand quote. Continue and send it to Joel with Request a Quote.');
     }
     var bbox = payload.measurements && payload.measurements.bboxIn;
+    // Preview only: parts the side check flags go to review, like the private pricing script.
+    if (payload.setupsOver4 === true || payload.hasUndercut === true) {
+      reasons.push(payload.hasUndercut === true ? 'undercut' : 'setups_over_4');
+      messages.push('This part needs a quick review by Joel. Continue and send it to Joel with Request a Quote.');
+    }
     if (bbox && Math.max(bbox[0], bbox[1], bbox[2]) > 21) {
       reasons.push('oversize');
       messages.push('This part is larger than our machine can hold, so it needs a hand quote.');
@@ -75,6 +80,10 @@
     var materialCost = size.stockVolume * factor;
     var removalCost = size.removedVolume * factor * 0.5;
     var areaCost = size.area * 0.2;
+    // Invented preview factor: each machined side past the usual two adds a fake setup charge.
+    var sideCount = parseInt(payload.machinedSideCount, 10);
+    if (!(sideCount >= 1 && sideCount <= 6)) sideCount = 2;
+    var fakeSideCost = Math.max(0, sideCount - 2) * 6;
     var surfacingCost = payload.has_3d_surfacing ? 7 + Math.max(0, Number(payload.freeform_area_in2) || 0) * 1.5 : 0;
 
     function row(quantity) {
@@ -85,6 +94,7 @@
         removalCost +
         areaCost +
         surfacingCost +
+        fakeSideCost +
         (payload.beadBlast ? 3 : 0) +
         (payload.anodize ? 4 : 0) +
         (payload.dimensionalReport ? 2 : 0) +

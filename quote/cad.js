@@ -154,7 +154,14 @@
     });
 
     var bboxIn = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    var sides = null;
+    try {
+      sides = detectMachinedSides(meshes);
+    } catch (err) {
+      sides = null;
+    }
     return {
+      sides: sides,
       bboxIn: bboxIn,
       min: min,
       max: max,
@@ -172,6 +179,318 @@
       planar_faces: surfacing.planar_faces,
       wall_faces: surfacing.wall_faces,
       freeform_faces: surfacing.freeform_faces
+    };
+  }
+
+  // ---------------------------------------------------------------- machined sides
+  // Which of the six bounding-box sides (+X, -X, +Y, -Y, +Z, -Z) carry machined
+  // features, using a minimum set cover over the sides that can reach each feature.
+  // Detection only. No prices or rates here.
+
+  var SIDE_DIRS = [
+    [1, 0, 0], [-1, 0, 0],
+    [0, 1, 0], [0, -1, 0],
+    [0, 0, 1], [0, 0, -1]
+  ];
+  var SIDE_NAMES = ['+X', '-X', '+Y', '-Y', '+Z', '-Z'];
+
+  function sideSettings() {
+    var s = (typeof GCP_QUOTE_SETTINGS !== 'undefined' && GCP_QUOTE_SETTINGS) || {};
+    if (typeof module === 'object' && module.exports) {
+      try { s = require('./quote-settings.js'); } catch (err) { s = s || {}; }
+    }
+    function v(key, fallback) { return s[key] != null ? s[key] : fallback; }
+    return {
+      // Chamfer, fillet, and blend faces whose narrowest width is at or below this are edge breaks.
+      edgeBreakMaxWidthIn: v('EDGE_BREAK_MAX_WIDTH_IN', 0.06),
+      stockTolIn: v('SIDE_STOCK_PLANE_TOL_IN', 0.002),
+      axisDot: 0.99,
+      unassignedShareMax: v('SIDE_UNASSIGNED_SHARE_MAX', 0.05),
+      budgetMs: v('SIDE_DETECTION_BUDGET_MS', 200),
+      maxSamplesPerFace: 12
+    };
+  }
+
+  function buildSideMesh(meshes) {
+    var tris = [];
+    var faces = [];
+    var min = [Infinity, Infinity, Infinity];
+    var max = [-Infinity, -Infinity, -Infinity];
+    var missingFaces = false;
+    meshes.forEach(function (mesh) {
+      var pos = mesh.attributes.position.array;
+      var idx = mesh.index.array;
+      var base = tris.length;
+      for (var i = 0; i < pos.length; i += 3) {
+        for (var k = 0; k < 3; k++) {
+          if (pos[i + k] < min[k]) min[k] = pos[i + k];
+          if (pos[i + k] > max[k]) max[k] = pos[i + k];
+        }
+      }
+      for (var t = 0; t < idx.length; t += 3) {
+        var a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+        var A = [pos[a], pos[a + 1], pos[a + 2]];
+        var B = [pos[b], pos[b + 1], pos[b + 2]];
+        var C = [pos[c], pos[c + 1], pos[c + 2]];
+        var e1 = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+        var e2 = [C[0] - A[0], C[1] - A[1], C[2] - A[2]];
+        var n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        var len = Math.hypot(n[0], n[1], n[2]);
+        tris.push({
+          A: A, B: B, C: C,
+          n: len > 1e-12 ? [n[0] / len, n[1] / len, n[2] / len] : null,
+          area: len / 2,
+          face: -1,
+          min: [Math.min(A[0], B[0], C[0]), Math.min(A[1], B[1], C[1]), Math.min(A[2], B[2], C[2])],
+          max: [Math.max(A[0], B[0], C[0]), Math.max(A[1], B[1], C[1]), Math.max(A[2], B[2], C[2])]
+        });
+      }
+      var brep = mesh.brep_faces || [];
+      if (!brep.length) missingFaces = true;
+      brep.forEach(function (bf) {
+        var face = { tris: [], area: 0 };
+        for (var t2 = bf.first; t2 <= bf.last; t2++) {
+          var tri = tris[base + t2];
+          if (!tri) continue;
+          tri.face = faces.length;
+          face.tris.push(base + t2);
+          face.area += tri.area;
+        }
+        faces.push(face);
+      });
+    });
+    return { tris: tris, faces: faces, min: min, max: max, missingFaces: missingFaces };
+  }
+
+  // Nearest hit distance along an axis-aligned dir from origin, or Infinity.
+  // Every triangle is tested (with a slab reject on the two perpendicular axes).
+  function rayHit(model, origin, dir, tMin) {
+    var best = Infinity;
+    var axis = 0;
+    for (var k = 0; k < 3; k++) if (dir[k] !== 0) axis = k;
+    var u = (axis + 1) % 3, v = (axis + 2) % 3;
+    var tris = model.tris;
+    for (var ti = 0; ti < tris.length; ti++) {
+      var tri = tris[ti];
+      if (origin[u] < tri.min[u] - 1e-9 || origin[u] > tri.max[u] + 1e-9) continue;
+      if (origin[v] < tri.min[v] - 1e-9 || origin[v] > tri.max[v] + 1e-9) continue;
+      var t = rayTriangle(origin, dir, tri);
+      if (t > tMin && t < best) best = t;
+    }
+    return best;
+  }
+
+  function rayTriangle(o, d, tri) {
+    var e1x = tri.B[0] - tri.A[0], e1y = tri.B[1] - tri.A[1], e1z = tri.B[2] - tri.A[2];
+    var e2x = tri.C[0] - tri.A[0], e2y = tri.C[1] - tri.A[1], e2z = tri.C[2] - tri.A[2];
+    var px = d[1] * e2z - d[2] * e2y, py = d[2] * e2x - d[0] * e2z, pz = d[0] * e2y - d[1] * e2x;
+    var det = e1x * px + e1y * py + e1z * pz;
+    if (Math.abs(det) < 1e-14) return Infinity;
+    var inv = 1 / det;
+    var tx = o[0] - tri.A[0], ty = o[1] - tri.A[1], tz = o[2] - tri.A[2];
+    var u = (tx * px + ty * py + tz * pz) * inv;
+    if (u < -1e-9 || u > 1 + 1e-9) return Infinity;
+    var qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+    var v = (d[0] * qx + d[1] * qy + d[2] * qz) * inv;
+    if (v < -1e-9 || u + v > 1 + 1e-9) return Infinity;
+    return (e2x * qx + e2y * qy + e2z * qz) * inv;
+  }
+
+  function faceGeometry(model, face, cfg) {
+    var normals = [];
+    var wsum = [0, 0, 0];
+    var fmin = [Infinity, Infinity, Infinity];
+    var fmax = [-Infinity, -Infinity, -Infinity];
+    face.tris.forEach(function (ti) {
+      var tri = model.tris[ti];
+      if (!tri.n) return;
+      normals.push(tri);
+      for (var k = 0; k < 3; k++) {
+        wsum[k] += tri.n[k] * tri.area;
+        if (tri.min[k] < fmin[k]) fmin[k] = tri.min[k];
+        if (tri.max[k] > fmax[k]) fmax[k] = tri.max[k];
+      }
+    });
+    var len = Math.hypot(wsum[0], wsum[1], wsum[2]);
+    var avg = len > 1e-12 ? [wsum[0] / len, wsum[1] / len, wsum[2] / len] : [0, 0, 1];
+    var planar = normals.length > 0;
+    for (var i = 1; i < normals.length && planar; i++) {
+      var d = normals[i].n[0] * normals[0].n[0] + normals[i].n[1] * normals[0].n[1] + normals[i].n[2] * normals[0].n[2];
+      if (d < cfg.axisDot) planar = false;
+    }
+    var axis = -1;
+    if (planar) {
+      for (var a = 0; a < 3; a++) if (Math.abs(avg[a]) >= cfg.axisDot) axis = a;
+    }
+    var ext = [0, 1, 2].map(function (k) { return fmax[k] - fmin[k]; });
+    var length = Math.max(ext[0], ext[1], ext[2]);
+    return {
+      planar: planar,
+      axis: axis,
+      avg: avg,
+      min: fmin,
+      max: fmax,
+      length: length,
+      width: length > 1e-9 ? face.area / length : 0,
+      area: face.area
+    };
+  }
+
+  function stockSide(model, g, cfg) {
+    if (!g.planar || g.axis < 0) return -1;
+    var a = g.axis;
+    if (g.avg[a] > 0 && Math.abs(g.min[a] - model.max[a]) <= cfg.stockTolIn && Math.abs(g.max[a] - model.max[a]) <= cfg.stockTolIn) return a * 2;
+    if (g.avg[a] < 0 && Math.abs(g.max[a] - model.min[a]) <= cfg.stockTolIn && Math.abs(g.min[a] - model.min[a]) <= cfg.stockTolIn) return a * 2 + 1;
+    return -1;
+  }
+
+  function touchesStockEdge(model, g, cfg) {
+    var on = 0;
+    for (var a = 0; a < 3; a++) {
+      if (Math.abs(g.min[a] - model.min[a]) <= cfg.stockTolIn || Math.abs(g.max[a] - model.max[a]) <= cfg.stockTolIn) on++;
+    }
+    return on;
+  }
+
+  // Sample points on a face: triangle centroids plus edge midpoints, capped per face.
+  function faceSamples(model, face, cap) {
+    var out = [];
+    var n = face.tris.length;
+    var stride = Math.max(1, Math.ceil(n / cap));
+    for (var i = 0; i < n; i += stride) {
+      var tri = model.tris[face.tris[i]];
+      if (!tri.n || tri.area < 1e-12) continue;
+      out.push({
+        p: [(tri.A[0] + tri.B[0] + tri.C[0]) / 3, (tri.A[1] + tri.B[1] + tri.C[1]) / 3, (tri.A[2] + tri.B[2] + tri.C[2]) / 3],
+        n: tri.n
+      });
+    }
+    return out;
+  }
+
+  function detectMachinedSides(meshes) {
+    var started = Date.now();
+    var cfg = sideSettings();
+    var model = buildSideMesh(meshes);
+    var diag = Math.hypot(model.max[0] - model.min[0], model.max[1] - model.min[1], model.max[2] - model.min[2]) || 1;
+    var eps = Math.max(2e-4, diag * 2e-4);
+    var uncertainReasons = [];
+    if (model.missingFaces || !model.faces.length) uncertainReasons.push('low_quality_mesh');
+
+    var features = [];
+    var ignoredArea = 0;
+    var stockArea = 0;
+    var totalArea = 0;
+    var debugFaces = [];
+
+    model.faces.forEach(function (face, fi) {
+      totalArea += face.area;
+      if (!face.tris.length || face.area < 1e-10) return;
+      var g = faceGeometry(model, face, cfg);
+      var stock = stockSide(model, g, cfg);
+      if (stock >= 0) {
+        stockArea += face.area;
+        debugFaces.push({ face: fi, role: 'stock', side: SIDE_NAMES[stock] });
+        return;
+      }
+      var angledPlanar = g.planar && g.axis < 0;
+      var curved = !g.planar;
+      if ((angledPlanar || curved) && g.width <= cfg.edgeBreakMaxWidthIn) {
+        ignoredArea += face.area;
+        debugFaces.push({ face: fi, role: 'edge_break', width: Number(g.width.toFixed(4)) });
+        return;
+      }
+      // A small-radius round sitting on a stock edge: narrow curved strip touching the bbox.
+      if (curved && g.width <= cfg.edgeBreakMaxWidthIn * 1.5 && touchesStockEdge(model, g, cfg) >= 2 && g.width <= cfg.edgeBreakMaxWidthIn) {
+        ignoredArea += face.area;
+        return;
+      }
+
+      var samples = faceSamples(model, face, cfg.maxSamplesPerFace);
+      var clearCount = [0, 0, 0, 0, 0, 0];
+      var used = 0;
+      samples.forEach(function (s) {
+        var o = [s.p[0] + s.n[0] * eps, s.p[1] + s.n[1] * eps, s.p[2] + s.n[2] * eps];
+        used++;
+        for (var d = 0; d < 6; d++) {
+          var dir = SIDE_DIRS[d];
+          // A direction pointing into the surface cannot machine it.
+          if (dir[0] * s.n[0] + dir[1] * s.n[1] + dir[2] * s.n[2] < -0.05) continue;
+          if (rayHit(model, o, dir, eps * 0.5) === Infinity) clearCount[d]++;
+        }
+      });
+      var reach = [];
+      var bestShare = 0;
+      for (var d2 = 0; d2 < 6; d2++) {
+        if (!used) break;
+        var share = clearCount[d2] / used;
+        if (share >= 0.5) reach.push(d2);
+        if (share > bestShare) bestShare = share;
+      }
+      // Inconclusive when samples disagree and no side clearly reaches the feature,
+      // and the samples are not clearly blocked from every side (a clear undercut).
+      var mixed = !used || (bestShare > 0.15 && bestShare < 0.85);
+      features.push({ face: fi, area: face.area, reach: reach, mixed: mixed, g: g });
+      debugFaces.push({ face: fi, role: 'feature', reach: reach.map(function (x) { return SIDE_NAMES[x]; }), mixed: mixed, width: Number(g.width.toFixed(4)) });
+    });
+
+    var undercut = false;
+    var coverable = [];
+    var unassignedArea = 0;
+    features.forEach(function (f) {
+      if (!f.reach.length) {
+        if (f.mixed) unassignedArea += f.area;
+        else undercut = true;
+        return;
+      }
+      if (f.mixed) uncertainReasons.push('inconclusive_samples');
+      coverable.push(f);
+    });
+    var featureArea = features.reduce(function (s, f) { return s + f.area; }, 0);
+    if (featureArea > 0 && unassignedArea / featureArea > cfg.unassignedShareMax) uncertainReasons.push('unassigned_area');
+    if (unassignedArea > 0 && uncertainReasons.indexOf('inconclusive_samples') === -1) uncertainReasons.push('inconclusive_samples');
+
+    // Minimum set cover over 6 sides (64 subsets).
+    var best = null;
+    for (var mask = 0; mask < 64; mask++) {
+      var ok = true;
+      for (var c = 0; c < coverable.length && ok; c++) {
+        var hit = false;
+        for (var r = 0; r < coverable[c].reach.length; r++) {
+          if (mask & (1 << coverable[c].reach[r])) { hit = true; break; }
+        }
+        if (!hit) ok = false;
+      }
+      if (!ok) continue;
+      var bits = 0;
+      for (var b = 0; b < 6; b++) if (mask & (1 << b)) bits++;
+      if (best === null || bits < best.bits) best = { bits: bits, mask: mask };
+    }
+    var detected = Math.max(1, best ? best.bits : 1);
+    // Features whose samples were inconclusive and unreachable are treated as needing a side.
+    if (unassignedArea > 0) detected = Math.min(6, detected + 0);
+
+    var elapsed = Date.now() - started;
+    if (elapsed > cfg.budgetMs) uncertainReasons.push('time_budget');
+    var uncertain = uncertainReasons.length > 0;
+    var sideCount = uncertain ? Math.min(6, detected + 1) : detected;
+    var sides = [];
+    if (best) for (var s2 = 0; s2 < 6; s2++) if (best.mask & (1 << s2)) sides.push(SIDE_NAMES[s2]);
+
+    return {
+      machinedSideCount: sideCount,
+      detectedSideCount: detected,
+      setupsOver4: detected > 4,
+      hasUndercut: undercut,
+      detectionUncertain: uncertain,
+      debug: {
+        sides: sides,
+        features: features.length,
+        uncertainReasons: uncertainReasons.filter(function (x, i, arr) { return arr.indexOf(x) === i; }),
+        elapsedMs: elapsed,
+        triangles: model.tris.length,
+        faces: debugFaces
+      }
     };
   }
 
@@ -230,6 +549,7 @@
 
   var api = {
     measureMeshes: measureMeshes,
+    detectMachinedSides: detectMachinedSides,
     roundPartCheck: roundPartCheck,
     formatIn: formatIn
   };

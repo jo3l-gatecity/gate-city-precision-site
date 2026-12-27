@@ -40,7 +40,16 @@
     // Face normals within about 8 degrees count as planar.
     SURFACING_PLANAR_DOT: 0.99,
     // A 2.5D wall has every normal within about 7 degrees of perpendicular to X, Y, or Z.
-    SURFACING_WALL_AXIS_TOL: 0.12
+    SURFACING_WALL_AXIS_TOL: 0.12,
+
+    // Machined-side detection only.
+    // Chamfer, fillet, and blend faces whose narrowest width is at or below this are edge breaks.
+    EDGE_BREAK_MAX_WIDTH_IN: 0.06,
+    // A planar face within this distance of a bounding-box plane is a stock face.
+    SIDE_STOCK_PLANE_TOL_IN: 0.002,
+    // Unassigned feature area above this share marks detection as uncertain.
+    SIDE_UNASSIGNED_SHARE_MAX: 0.05,
+    SIDE_DETECTION_BUDGET_MS: 200
   };
 
   if (typeof module === 'object' && module.exports) {
