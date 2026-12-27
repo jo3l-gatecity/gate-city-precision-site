@@ -158,11 +158,24 @@ async function runViewport(browser, width, height, tag) {
 
   // Every material
   const materials = ['al-6061', 'al-7075', 'ss-303', 'ss-304', 'ss-174', 'delrin', 'titanium'];
+  const materialPrices = {};
   for (const id of materials) {
     await page.$eval('input[name="material"][value="' + id + '"]', (el) => el.click());
     const body = await text(page, '#estimate-body');
     record(tag + ' material ' + id + ' priced', /per part/.test(body) && !/hand quote/i.test(body), body.slice(0, 80));
+    const each = body.match(/About \$([0-9.]+) each/);
+    materialPrices[id] = each ? Number(each[1]) : NaN;
   }
+  const uniqueMaterialPrices = new Set(Object.values(materialPrices));
+  record(tag + ' material prices differ', uniqueMaterialPrices.size === materials.length, JSON.stringify(materialPrices));
+  record(
+    tag + ' aluminum is cheapest and titanium is dearest',
+    materialPrices['al-6061'] < materialPrices['al-7075'] &&
+      materialPrices['al-7075'] < materialPrices.titanium &&
+      materials.every((id) => id === 'titanium' || materialPrices[id] < materialPrices.titanium) &&
+      materials.every((id) => id.indexOf('al-') === 0 || materialPrices[id] > materialPrices['al-6061']),
+    JSON.stringify(materialPrices)
+  );
   await clickSel(page, 'input[name="material"][value="al-6061"]');
 
   await clickNext(page);

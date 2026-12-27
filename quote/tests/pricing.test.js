@@ -90,7 +90,38 @@ function waitForServer() {
       freeform_area_in2: 4
     });
     assert.strictEqual(surfaced.json.manual, false);
-    assert.strictEqual(surfaced.json.perPart, priced.json.perPart + 7);
+    assert.ok(surfaced.json.perPart > priced.json.perPart);
+
+    const materials = ['al-6061', 'al-7075', 'delrin', 'ss-304', 'ss-303', 'ss-174', 'titanium'];
+    const materialPrices = [];
+    for (const materialId of materials) {
+      const row = await post({
+        measurements: { bboxIn: [3.3, 3.3, 1], volumeIn3: 7.3125, surfaceAreaIn2: 39.7187, faceCount: 50 },
+        process: 'milling',
+        materialId: materialId,
+        tolerance: 'standard',
+        quantity: 1,
+        leadTime: 'standard',
+        itarCui: 'no'
+      });
+      assert.strictEqual(row.json.manual, false);
+      materialPrices.push(row.json.perPart);
+    }
+    assert.strictEqual(new Set(materialPrices).size, materials.length);
+    for (let i = 1; i < materialPrices.length; i++) {
+      assert.ok(materialPrices[i] > materialPrices[i - 1], materials[i] + ' should cost more than ' + materials[i - 1]);
+    }
+    assert.ok(materialPrices[0] < materialPrices[materialPrices.length - 1]);
+
+    const larger = await post({
+      measurements: { bboxIn: [6.6, 3.3, 1], volumeIn3: 7.3125, surfaceAreaIn2: 39.7187, faceCount: 50 },
+      process: 'milling',
+      materialId: 'al-6061',
+      tolerance: 'standard',
+      quantity: 1,
+      leadTime: 'standard'
+    });
+    assert.ok(larger.json.perPart > materialPrices[0]);
 
     const titanium = await post({
       measurements: { bboxIn: [2, 2, 1], volumeIn3: 3, surfaceAreaIn2: 10, faceCount: 6 },

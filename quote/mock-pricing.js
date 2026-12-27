@@ -3,8 +3,35 @@
 (function (root) {
   'use strict';
 
+  // Invented preview factors only. Aluminum is lowest and titanium is highest.
+  var FAKE_MATERIAL = {
+    'al-6061': 1.25,
+    'al-7075': 1.75,
+    delrin: 2.25,
+    'ss-304': 3.25,
+    'ss-303': 3.75,
+    'ss-174': 4.25,
+    steel: 3.5,
+    titanium: 9.5
+  };
+
   function money(n) {
     return Math.round(n * 100) / 100;
+  }
+
+  function fakeMaterialFactor(materialId) {
+    if (Object.prototype.hasOwnProperty.call(FAKE_MATERIAL, materialId)) return FAKE_MATERIAL[materialId];
+    return 5;
+  }
+
+  function fakeSize(payload) {
+    var measurements = payload.measurements || {};
+    var bbox = measurements.bboxIn || [1, 1, 1];
+    var stockVolume = Math.max(0, Number(bbox[0]) || 0) * Math.max(0, Number(bbox[1]) || 0) * Math.max(0, Number(bbox[2]) || 0);
+    var partVolume = Math.max(0, Number(measurements.volumeIn3) || 0);
+    var removedVolume = Math.max(0, stockVolume - partVolume);
+    var area = Math.max(0, Number(measurements.surfaceAreaIn2) || 0);
+    return { stockVolume: stockVolume, removedVolume: removedVolume, area: area };
   }
 
   function fakePrice(payload) {
@@ -45,10 +72,28 @@
     };
     if (result.manual) return result;
 
+    var size = fakeSize(payload);
+    var factor = fakeMaterialFactor(payload.materialId);
+    var materialCost = size.stockVolume * factor;
+    var removalCost = size.removedVolume * factor * 0.5;
+    var areaCost = size.area * 0.2;
+    var surfacingCost = payload.has_3d_surfacing ? 7 + Math.max(0, Number(payload.freeform_area_in2) || 0) * 1.5 : 0;
+
     function row(quantity) {
       var rush = payload.leadTime === 'rush' ? 1.2 : 1;
-      var surfacing = payload.has_3d_surfacing ? 7 : 0;
-      var each = money((20 + surfacing + (payload.beadBlast ? 3 : 0) + (payload.anodize ? 4 : 0) + (payload.dimensionalReport ? 2 : 0) + (payload.firstArticle ? 5 : 0) + (payload.certificateOfConformance ? 1 : 0) + (100 / quantity)) * rush);
+      var each = money((
+        20 +
+        materialCost +
+        removalCost +
+        areaCost +
+        surfacingCost +
+        (payload.beadBlast ? 3 : 0) +
+        (payload.anodize ? 4 : 0) +
+        (payload.dimensionalReport ? 2 : 0) +
+        (payload.firstArticle ? 5 : 0) +
+        (payload.certificateOfConformance ? 1 : 0) +
+        (100 / quantity)
+      ) * rush);
       return {
         quantity: quantity,
         perPart: each,
@@ -77,7 +122,7 @@
     return result;
   }
 
-  var api = { fakePrice: fakePrice };
+  var api = { fakePrice: fakePrice, fakeMaterialFactor: fakeMaterialFactor };
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.GCP_FAKE_PRICING = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
