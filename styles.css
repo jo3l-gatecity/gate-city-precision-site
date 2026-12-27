@@ -218,6 +218,28 @@ a:hover {
   margin-top: 2rem;
 }
 
+.hero-quote-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.hero-cta-primary {
+  min-height: 3.25rem;
+  padding: 0.8rem 1.5rem;
+  font-size: 1.08rem;
+}
+
+.hero-cta-secondary,
+.hero-cta-secondary.quote-open {
+  min-height: 2.45rem;
+  padding: 0.35rem 0.85rem;
+  font-size: 0.9rem;
+  font-weight: 550;
+}
+
 .button {
   display: inline-flex;
   align-items: center;
@@ -431,6 +453,26 @@ dd {
   .nav a {
     min-height: 2.75rem;
     padding-inline: 0.15rem;
+  }
+
+  .hero-quote-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .hero-cta-primary,
+  .hero-cta-secondary,
+  .hero-cta-secondary.quote-open {
+    width: 100%;
+  }
+
+  .hero-cta-primary {
+    min-height: 3.1rem;
+  }
+
+  .hero-cta-secondary,
+  .hero-cta-secondary.quote-open {
+    min-height: 2.75rem;
   }
 }
 
