@@ -9,7 +9,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 const settings = require('../quote-settings.js');
 
-assert.strictEqual(settings.ENABLE_SUBMIT, false);
+assert.strictEqual(settings.ENABLE_SUBMIT, true);
 assert.ok(settings.PRICING_ENDPOINT.indexOf('https://script.google.com/macros/s/') === 0);
 assert.ok(settings.PRICING_ENDPOINT.indexOf('/exec') !== -1);
 assert.ok(!JSON.stringify(settings).includes('105'));

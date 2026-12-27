@@ -4,10 +4,12 @@
   'use strict';
 
   var SETTINGS = {
-    // Keep false so this draft cannot create real quote rows or emails.
-    ENABLE_SUBMIT: false,
+    // Live wizard submit. The existing Request a Quote form is unchanged.
+    ENABLE_SUBMIT: true,
+    SUBMIT_TIMEOUT_MS: 90000,
+    MAX_SUBMIT_BYTES: 15 * 1024 * 1024,
 
-    // Existing homepage quote-form endpoint. This draft does not call it.
+    // Existing homepage quote-form endpoint. Wizard submits use this same URL.
     QUOTE_ENDPOINT: 'https://script.google.com/macros/s/AKfycbzC9PCPjM4q3JDPziJKfN7-zIsOvMszSVlNdxtcdDoUCJjSCUSVDAA2MmIEYtbS8gt-/exec',
 
     // Private pricing web app deployed by Joel. The URL exposes no rates.

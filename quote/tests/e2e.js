@@ -8,7 +8,8 @@ const puppeteer = require('/tmp/quote-e2e/node_modules/puppeteer-core');
 
 const MOCK = process.env.MOCK_PRICING_URL || 'http://127.0.0.1:8091/';
 const PAGE = process.env.QUOTE_URL || 'http://127.0.0.1:8080/quote/';
-const BASE = PAGE + (PAGE.indexOf('?') === -1 ? '?' : '&') + 'pricing=' + encodeURIComponent(MOCK);
+const QUOTE_MOCK = process.env.MOCK_QUOTE_URL || 'http://127.0.0.1:8092/';
+const BASE = PAGE + (PAGE.indexOf('?') === -1 ? '?' : '&') + 'pricing=' + encodeURIComponent(MOCK) + '&quote=' + encodeURIComponent(QUOTE_MOCK) + '&test=1';
 const FIXTURES = '/workspace/test-fixtures';
 const ARTIFACTS = '/opt/cursor/artifacts';
 const CHROME = '/usr/bin/google-chrome';
@@ -291,14 +292,20 @@ async function runViewport(browser, width, height, tag) {
   const confirmText = await page.$eval('#confirm-stage', (el) => el.innerText);
   const handoffHref = await page.$eval('#send-to-joel', (el) => el.getAttribute('href'));
   record(tag + ' estimate ready handoff', /estimate ready/i.test(confirmText) && /has not been sent to Joel yet/.test(confirmText) && /Copy estimate/.test(confirmText) && /Send to Joel with Request a Quote/.test(confirmText) && /Do not upload the controlled CAD file/.test(confirmText) && /\$[0-9]/.test(confirmText) && handoffHref === '../index.html?quote=1' && !/dry-run/i.test(confirmText) && !/Joel will review this estimate/.test(confirmText) && !/instant-quote-wizard-draft/.test(confirmText) && !/Apps Script/.test(confirmText), confirmText.slice(0, 400));
-  record(tag + ' dry-run confirmation', /instant-quote-wizard-draft/.test(payload) && /"dryRun": true/.test(payload) && /"enableSubmit": false/.test(payload), payload.slice(0, 120));
+  record(tag + ' ready screen has not submitted yet', /"source": "instant-quote-wizard-draft"/.test(payload) && posts.every((url) => url.indexOf('8092') === -1), payload.slice(0, 120));
   record(tag + ' payload has contact', /buyer@example.com/.test(payload) && /Test Buyer/.test(payload));
   record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin": null/.test(payload) && /"estimatedOperationCount": null/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload) && /"has_3d_surfacing":/.test(payload) && /"freeform_area_in2":/.test(payload) && /"planar_faces":/.test(payload), payload.slice(0, 200));
   await shot(page, tag + '_04_dry_run.png');
 
-  const livePosts = posts.filter((url) => /script\.google\.com/.test(url));
-  record(tag + ' no POST to the live quote script while ENABLE_SUBMIT false', livePosts.length === 0, livePosts.join(', ') || 'no live posts');
+  const livePosts = posts.filter((url) => /AKfycbzC9PCPjM4q3JDPziJKfN7/.test(url));
+  record(tag + ' no POST to the live quote script during the form walk', livePosts.length === 0, livePosts.join(', ') || 'no live posts');
   record(tag + ' pricing requests went to the fake mock', posts.some((url) => url.indexOf('8091') !== -1), posts.slice(0, 3).join(', '));
+
+  await clickSel(page, '#request-quote');
+  await page.waitForFunction(() => /Sent to Joel/.test(document.getElementById('confirm-stage').innerText) && /he'll confirm within 1 business day/.test(document.getElementById('confirm-stage').innerText), { timeout: 15000 });
+  const sentText = await page.$eval('#confirm-stage', (el) => el.innerText);
+  const itarLast = await fetch(QUOTE_MOCK + 'last').then((res) => res.json());
+  record(tag + ' ITAR submit omits the CAD and confirms only after ok', /Sent to Joel/.test(sentText) && Array.isArray(itarLast.files) && itarLast.files.length === 0 && itarLast.itarCui === 'yes' && itarLast.test === true && itarLast.source === 'instant-quote-wizard', JSON.stringify({ files: itarLast.files, itar: itarLast.itarCui, test: itarLast.test }));
 
   // Round part is routed to review. CNC milling is the only process.
   await reset(page);
@@ -320,6 +327,46 @@ async function runViewport(browser, width, height, tag) {
   await upload(page, path.join(FIXTURES, 'milled_block.igs'));
   const igesMeasures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
   record(tag + ' IGES block parses', /2\.000/.test(igesMeasures[0]) && /1\.500/.test(igesMeasures[0]), igesMeasures.join(' | '));
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  for (let i = 0; i < 5; i++) await clickNext(page);
+  await fillContact(page);
+  await clickSel(page, '#send-review');
+  await page.waitForSelector('#confirm-stage:not([hidden])');
+  await clickSel(page, '#request-quote');
+  await page.waitForFunction(() => /Sent to Joel/.test(document.getElementById('sent-confirm').innerText), { timeout: 15000 });
+  const successLast = await fetch(QUOTE_MOCK + 'last').then((res) => res.json());
+  record(tag + ' quote submit success', successLast.source === 'instant-quote-wizard' && successLast.test === true && successLast.files && successLast.files[0] && successLast.files[0].data && /\$/.test(successLast.estimateSummary) && /Qty 1:/.test(successLast.estimateSummary), successLast.fileName);
+
+  const failPage = PAGE + '?pricing=' + encodeURIComponent(MOCK) + '&quote=' + encodeURIComponent(QUOTE_MOCK + '?fail=1') + '&test=1';
+  await page.goto(failPage, { waitUntil: 'domcontentloaded' });
+  await upload(page, path.join(FIXTURES, 'turned_bushing.step'));
+  await waitEstimate(page);
+  for (let i = 0; i < 5; i++) await clickNext(page);
+  await fillContact(page);
+  await clickSel(page, '#send-review');
+  await page.waitForSelector('#confirm-stage:not([hidden])');
+  await clickSel(page, '#request-quote');
+  await page.waitForFunction(() => !document.getElementById('submit-error').hidden, { timeout: 15000 });
+  const failText = await page.$eval('#confirm-stage', (el) => el.innerText);
+  const failLast = await fetch(QUOTE_MOCK + 'last').then((res) => res.json());
+  record(tag + ' quote submit failure keeps the fallback', /could not be sent|Mock quote endpoint failed/.test(failText) && /Send to Joel with Request a Quote/.test(failText) && !/Sent to Joel —/.test(failText) && Array.isArray(failLast.manualReviewReasons), failText.slice(0, 220));
+
+  const bigPath = '/tmp/large_clock.step';
+  fs.writeFileSync(bigPath, fs.readFileSync(path.join(FIXTURES, 'clock_template.step'), 'utf8') + '\n' + ' '.repeat(16 * 1024 * 1024));
+  await reset(page);
+  await upload(page, bigPath);
+  await waitEstimate(page);
+  for (let i = 0; i < 5; i++) await clickNext(page);
+  await fillContact(page);
+  await clickSel(page, '#send-review');
+  await page.waitForSelector('#confirm-stage:not([hidden])');
+  await clickSel(page, '#request-quote');
+  await page.waitForFunction(() => !document.getElementById('submit-error').hidden, { timeout: 15000 });
+  const bigText = await text(page, '#submit-error');
+  record(tag + ' large file is rejected before a live submit', /15 MB/.test(bigText) && /Request a Quote/.test(bigText), bigText);
 
   await reset(page);
   await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
@@ -403,6 +450,9 @@ async function runProductionHost(browser) {
   const mock = spawn(process.execPath, [path.join(__dirname, 'mock-pricing-server.js')], {
     stdio: ['ignore', 'pipe', 'pipe']
   });
+  const quoteMock = spawn(process.execPath, [path.join(__dirname, 'mock-quote-server.js')], {
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
   await new Promise((resolve, reject) => {
     const started = Date.now();
     mock.stdout.on('data', () => resolve());
@@ -414,6 +464,18 @@ async function runProductionHost(browser) {
       }
     }, 50);
     mock.stdout.on('data', () => clearInterval(timer));
+  });
+  await new Promise((resolve, reject) => {
+    const started = Date.now();
+    quoteMock.stdout.on('data', () => resolve());
+    quoteMock.on('error', reject);
+    const timer = setInterval(() => {
+      if (Date.now() - started > 4000) {
+        clearInterval(timer);
+        reject(new Error('fake quote mock did not start'));
+      }
+    }, 50);
+    quoteMock.stdout.on('data', () => clearInterval(timer));
   });
   const browser = await puppeteer.launch({
     executablePath: CHROME,
@@ -427,6 +489,7 @@ async function runProductionHost(browser) {
   } finally {
     await browser.close();
     mock.kill();
+    quoteMock.kill();
   }
   const failed = results.filter((r) => !r.ok);
   fs.writeFileSync('/tmp/quote-e2e-results.json', JSON.stringify({ results, failed: failed.length }, null, 2));
