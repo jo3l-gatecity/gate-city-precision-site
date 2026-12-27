@@ -572,17 +572,16 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (!name.value.trim()) problems.push(name);
     if (!company.value.trim()) problems.push(company);
     if (!email.value.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim())) problems.push(email);
-    if (!phone.value.trim() || phone.value.replace(/\D/g, '').length < 7) problems.push(phone);
     var itar = document.querySelector('input[name="itarCui"]:checked');
     if (!itar) {
-      setError(els.contactError, 'Please fill in name, company, a valid email, a phone number, and whether the part is ITAR or CUI controlled.');
+      setError(els.contactError, 'Please fill in name, company, a valid email, and whether the part is ITAR or CUI controlled.');
       problems.forEach(function (el) { el.setAttribute('aria-invalid', 'true'); });
       if (problems[0]) problems[0].focus();
       return false;
     }
     if (problems.length) {
       problems.forEach(function (el) { el.setAttribute('aria-invalid', 'true'); });
-      setError(els.contactError, 'Please fill in name, company, a valid email, a phone number, and whether the part is ITAR or CUI controlled.');
+      setError(els.contactError, 'Please fill in name, company, a valid email, and whether the part is ITAR or CUI controlled.');
       problems[0].focus();
       return false;
     }

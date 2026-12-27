@@ -336,9 +336,28 @@ async function runViewport(browser, width, height, tag) {
   await clickSel(page, '#send-review');
   await page.waitForSelector('#confirm-stage:not([hidden])');
   await clickSel(page, '#request-quote');
-  await page.waitForFunction(() => /Sent to Joel/.test(document.getElementById('sent-confirm').innerText), { timeout: 15000 });
+  await page.waitForFunction(() => {
+    const sent = document.getElementById('sent-confirm');
+    return sent && !sent.hidden && /Sent to Joel/.test(sent.innerText);
+  }, { timeout: 15000 });
   const successLast = await fetch(QUOTE_MOCK + 'last').then((res) => res.json());
-  record(tag + ' quote submit success', successLast.source === 'instant-quote-wizard' && successLast.test === true && successLast.files && successLast.files[0] && successLast.files[0].data && /\$/.test(successLast.estimateSummary) && /Qty 1:/.test(successLast.estimateSummary), successLast.fileName);
+  record(tag + ' quote submit success', successLast.source === 'instant-quote-wizard' && successLast.test === true && successLast.phone === '603-555-0100' && successLast.files && successLast.files[0] && successLast.files[0].data && /\$/.test(successLast.estimateSummary) && /Qty 1:/.test(successLast.estimateSummary), successLast.fileName);
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  for (let i = 0; i < 5; i++) await clickNext(page);
+  await fillContact(page, { phone: '' });
+  const phoneLabel = await text(page, 'label[for="contact-phone"]');
+  await clickSel(page, '#send-review');
+  await page.waitForSelector('#confirm-stage:not([hidden])');
+  await clickSel(page, '#request-quote');
+  await page.waitForFunction(() => {
+    const sent = document.getElementById('sent-confirm');
+    return sent && !sent.hidden && /Sent to Joel/.test(sent.innerText);
+  }, { timeout: 15000 });
+  const noPhoneLast = await fetch(QUOTE_MOCK + 'last').then((res) => res.json());
+  record(tag + ' quote submit without a phone', phoneLabel === 'Phone (optional)' && noPhoneLast.phone === '' && noPhoneLast.source === 'instant-quote-wizard', JSON.stringify({ phoneLabel, phone: noPhoneLast.phone }));
 
   const failPage = PAGE + '?pricing=' + encodeURIComponent(MOCK) + '&quote=' + encodeURIComponent(QUOTE_MOCK + '?fail=1') + '&test=1';
   await page.goto(failPage, { waitUntil: 'domcontentloaded' });
