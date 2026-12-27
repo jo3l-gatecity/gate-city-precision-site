@@ -60,7 +60,7 @@
           <input id="cad-file" class="visually-hidden" type="file" accept=".step,.stp,.iges,.igs,application/step,model/iges">
         </div>
         <p class="trust-line">Estimate in seconds. Joel reviews every quote and replies within 1 business day. Your files stay confidential and are never shared.</p>
-        <p class="itar-note">Do not upload ITAR or CUI controlled files. If a part is controlled, the draft leaves the CAD file out of the quote payload.</p>
+        <p class="itar-note">Do not upload ITAR or CUI controlled files.</p>
         <p class="file-error" id="upload-error" role="alert" hidden></p>
         <p class="parse-status" id="parse-status" hidden></p>
       </section>
@@ -168,7 +168,7 @@
                   <label class="choice"><input type="radio" name="itarCui" value="yes"> Yes</label>
                 </fieldset>
                 <div class="itar-block" id="itar-block" hidden>
-                  <p>This draft leaves the CAD file out of the quote payload for ITAR or CUI parts. The estimate uses the measured numbers only. Email <a href="mailto:joel@gatecityprecision.com">joel@gatecityprecision.com</a> or call <a href="tel:+16033868842">603-386-8842</a> if you need to send the controlled file another way.</p>
+                  <p>Do not upload the controlled CAD file with this estimate. Email <a href="mailto:joel@gatecityprecision.com">joel@gatecityprecision.com</a> or call <a href="tel:+16033868842">603-386-8842</a> if Joel needs the file.</p>
                 </div>
                 <p class="file-error" id="contact-error" role="alert" hidden></p>
               </section>
@@ -193,10 +193,10 @@
 
       <section class="confirm-stage" id="confirm-stage" hidden aria-labelledby="confirm-heading">
         <h2 id="confirm-heading">Dry-run confirmation</h2>
-        <p>This draft did not send anything to the shop. No quote row or email was created. Below is the JSON payload the wizard would send later.</p>
+        <p>Joel will review this estimate and reply within 1 business day.</p>
         <dl class="confirm-summary" id="confirm-summary"></dl>
-        <pre class="payload-view" id="payload-view" tabindex="0"></pre>
-        <p class="apps-script-note" id="apps-script-note"></p>
+        <pre class="payload-view" id="payload-view" tabindex="0" hidden></pre>
+        <p class="apps-script-note" id="apps-script-note" hidden></p>
         <button type="button" class="button" id="start-over">Start another estimate</button>
       </section>
     </div>
@@ -222,7 +222,6 @@
 
   <script src="vendor/occt-import-js.js"></script>
   <script src="quote-settings.js"></script>
-  <script src="mock-pricing.js"></script>
   <script src="cad.js"></script>
   <script type="module" src="wizard.js"></script>
 </body>

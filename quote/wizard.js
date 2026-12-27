@@ -214,9 +214,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var m = state.measurements;
     [
       ['Size', cad.formatIn(m.bboxIn[0]) + ' × ' + cad.formatIn(m.bboxIn[1]) + ' × ' + cad.formatIn(m.bboxIn[2]) + ' in'],
-      ['Volume', cad.formatIn(m.volumeIn3, 3) + ' in³'],
-      ['Surface area', cad.formatIn(m.surfaceAreaIn2, 2) + ' in²'],
-      ['Faces', String(m.faceCount)]
+      ['Volume', cad.formatIn(m.volumeIn3, 3) + ' in³']
     ].forEach(function (row) {
       var wrap = document.createElement('div');
       var dt = document.createElement('dt');
@@ -229,10 +227,14 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     });
   }
 
+  function isPreviewHost() {
+    var host = window.location.hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === 'apps.grok.bot' || /\.apps\.grok\.bot$/.test(host);
+  }
+
   function pricingEndpoint() {
     var endpoint = config.PRICING_ENDPOINT || '';
-    var host = window.location.hostname;
-    if ((host === 'localhost' || host === '127.0.0.1') && window.location.search) {
+    if (isPreviewHost() && window.location.search) {
       var params = new URLSearchParams(window.location.search);
       if (params.get('pricing')) endpoint = params.get('pricing');
     }
@@ -244,11 +246,23 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       manual: true,
       unavailable: true,
       reasons: ['pricing_unavailable'],
-      messages: [message || 'Instant estimate is unavailable. Send the part for review and Joel will reply within one business day.'],
+      messages: [message || "We'll review your part and send a price within one business day."],
       quantity: state.quantity,
       current: null,
       breaks: []
     };
+  }
+
+  function loadPreviewMock() {
+    if (!isPreviewHost()) return Promise.resolve(false);
+    if (window.GCP_FAKE_PRICING) return Promise.resolve(true);
+    return new Promise(function (resolve) {
+      var script = document.createElement('script');
+      script.src = 'mock-pricing.js';
+      script.onload = function () { resolve(!!window.GCP_FAKE_PRICING); };
+      script.onerror = function () { resolve(false); };
+      document.head.appendChild(script);
+    });
   }
 
   function renderEstimate(estimate) {
@@ -257,7 +271,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (estimate.calculating) {
       html += '<p class="calculating">Calculating estimate…</p>';
     } else if (estimate.manual) {
-      var messages = estimate.messages && estimate.messages.length ? estimate.messages : estimate.reasons;
+      var messages = estimate.messages && estimate.messages.length ? estimate.messages : ['Joel will review this part and get back to you within one business day.'];
       html += '<div class="manual-box"><strong>' + (estimate.unavailable ? 'Send for review' : 'This part needs a hand quote') + '</strong><ul>';
       messages.forEach(function (text) {
         html += '<li>' + text + '</li>';
@@ -268,14 +282,11 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       html += '<p class="price-range">' + money(cur.perPartLow) + ' to ' + money(cur.perPartHigh) + ' per part</p>';
       html += '<p class="price-each">About ' + money(cur.perPart) + ' each · ' + money(cur.orderTotal) + ' for ' + estimate.quantity + '</p>';
       html += '<p class="lead-line">Ships about ' + estimate.leadTimeDays + ' business days after approval.</p>';
-      if (estimate.mock) {
+      if (estimate.mock && isPreviewHost()) {
         html += '<p class="lead-line">Preview is using fake mock prices. These are not shop prices.</p>';
       }
-      if (estimate.cycleTimeMin) {
-        html += '<p class="lead-line">Estimated cycle time: ' + Number(estimate.cycleTimeMin).toFixed(1) + ' min across ' + estimate.operationCount + ' operations.</p>';
-      }
       if (state.measurements && state.measurements.has_3d_surfacing) {
-        html += '<p class="lead-line">3D surfaces detected, surfacing time included.</p>';
+        html += '<p class="lead-line">3D surfaces detected.</p>';
       }
       html += '<ul class="breakdown-list">';
       (cur.finishLines || []).forEach(function (line) {
@@ -343,10 +354,10 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       messages: data.messages || [],
       quantity: data.quantity || state.quantity,
       leadTimeDays: data.leadTimeDays,
-      cycleTimeMin: data.cycleTimeMin,
-      operationCount: data.operationCount,
-      setupCount: data.setupCount,
-      mock: !!data.mock,
+      cycleTimeMin: data.mock ? null : data.cycleTimeMin,
+      operationCount: data.mock ? null : data.operationCount,
+      setupCount: data.mock ? null : data.setupCount,
+      mock: !!data.mock && isPreviewHost(),
       breaks: data.breaks || [],
       current: data.manual ? null : {
         perPartLow: data.perPartLow,
@@ -359,19 +370,18 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     };
   }
 
-  function previewFallbackAllowed() {
-    var host = window.location.hostname;
-    return host !== 'gatecityprecision.com' && host !== 'www.gatecityprecision.com';
-  }
-
   function requestEstimate() {
     var seq = ++estimateSeq;
     var endpoint = pricingEndpoint();
     if (!endpoint) {
-      if (previewFallbackAllowed() && window.GCP_FAKE_PRICING) {
-        return Promise.resolve(renderEstimate(normalizePricingResponse(window.GCP_FAKE_PRICING.fakePrice(pricingRequestBody()))));
+      if (!isPreviewHost()) {
+        return Promise.resolve(renderEstimate(fallbackEstimate()));
       }
-      return Promise.resolve(renderEstimate(fallbackEstimate()));
+      return loadPreviewMock().then(function (ready) {
+        if (seq !== estimateSeq) return lastEstimate;
+        if (!ready) return renderEstimate(fallbackEstimate());
+        return renderEstimate(normalizePricingResponse(window.GCP_FAKE_PRICING.fakePrice(pricingRequestBody())));
+      });
     }
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = setTimeout(function () {
@@ -822,8 +832,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       ['Email', payload.email],
       ['Material', payload.material],
       ['Quantity', payload.quantity],
-      ['Status', payload.manualReviewReasons.length ? 'Hand quote' : 'Placeholder estimate'],
-      ['Submit', 'Dry run — nothing was sent']
+      ['Status', payload.manualReviewReasons.length ? 'Joel will review this part' : 'Estimate ready for Joel to confirm'],
+      ['Next step', 'Joel confirms the final price within 1 business day.']
     ].forEach(function (row) {
       var wrap = document.createElement('div');
       var dt = document.createElement('dt');

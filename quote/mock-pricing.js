@@ -53,7 +53,7 @@
     var bbox = payload.measurements && payload.measurements.bboxIn;
     if (bbox && Math.max(bbox[0], bbox[1], bbox[2]) > 21) {
       reasons.push('oversize');
-      messages.push('Part is larger than the placeholder VF-1 / VF-2 class work envelope (20 × 16 × 20 in).');
+      messages.push('This part is larger than our machine can hold, so Joel will review it.');
     }
 
     var result = {
@@ -66,9 +66,7 @@
       leadTimeDays: payload.leadTime === 'rush' ? 4 : 9,
       breaks: [],
       finishLines: [],
-      addonLines: [],
-      cycleTimeMin: 1,
-      operationCount: 1
+      addonLines: []
     };
     if (result.manual) return result;
 

@@ -75,6 +75,8 @@ function waitForServer() {
     assert.strictEqual(priced.json.manual, false);
     assert.ok(priced.json.perPart > 0);
     assert.ok(priced.json.breaks.length === 5);
+    assert.strictEqual(priced.json.cycleTimeMin, undefined);
+    assert.strictEqual(priced.json.operationCount, undefined);
     const leaked = JSON.stringify(priced.json);
     assert.ok(!/MACHINE_RATE|pricePerCubicInch|cutEfficiency|MATERIAL_MARKUP/.test(leaked));
 

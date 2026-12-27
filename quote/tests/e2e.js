@@ -131,11 +131,12 @@ async function runViewport(browser, width, height, tag) {
   const measures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
   record(tag + ' clock dimensions', /3\.300/.test(measures[0]) && /1\.000/.test(measures[0]), measures.join(' | '));
   record(tag + ' clock volume', /7\.31/.test(measures[1]), measures[1]);
+  record(tag + ' part panel hides face count and surface area', measures.length === 2 && !/face/i.test(measures.join(' ')) && !/surface area/i.test(measures.join(' ')), measures.join(' | '));
   const processChoiceGone = await page.$('input[name="process"]') === null;
   const processNote = await page.$eval('.process-pick', (el) => el.textContent);
   record(tag + ' process choice removed', processChoiceGone && /CNC milling/.test(processNote) && !/Turning or lathe/.test(processNote) && !/Request a Quote/.test(processNote), processNote.trim());
   const priceText = await text(page, '#estimate-body');
-  record(tag + ' clock estimate shown', /per part/.test(priceText) && /cycle time/.test(priceText), priceText.slice(0, 200));
+  record(tag + ' clock estimate shown', /per part/.test(priceText) && !/cycle time/i.test(priceText) && !/operations/.test(priceText), priceText.slice(0, 200));
   record(tag + ' clock is not flagged for 3D surfacing', !/3D surfaces detected/.test(priceText), priceText.slice(0, 180));
 
   await reset(page);
@@ -146,7 +147,7 @@ async function runViewport(browser, width, height, tag) {
   await reset(page);
   await upload(page, path.join(FIXTURES, 'sculpted_dome.step'));
   const sculptedPrice = await text(page, '#estimate-body');
-  record(tag + ' sculpted dome gets an instant surfacing estimate', /per part/.test(sculptedPrice) && /3D surfaces detected, surfacing time included\./.test(sculptedPrice) && !/hand quote/i.test(sculptedPrice), sculptedPrice.slice(0, 220));
+  record(tag + ' sculpted dome gets an instant surfacing estimate', /per part/.test(sculptedPrice) && /3D surfaces detected\./.test(sculptedPrice) && !/surfacing time/.test(sculptedPrice) && !/hand quote/i.test(sculptedPrice), sculptedPrice.slice(0, 220));
   await shot(page, tag + '_surfacing_estimate.png');
 
   await reset(page);
@@ -287,9 +288,11 @@ async function runViewport(browser, width, height, tag) {
   await page.waitForSelector('#confirm-stage:not([hidden])');
   const payload = await text(page, '#payload-view');
   record(tag + ' ITAR payload omits CAD and keeps the flag', /"itar_cui": true/.test(payload) && /"itarCui": "yes"/.test(payload) && /"files": \[\]/.test(payload) && /"fileName": ""/.test(payload) && !/clock_template/.test(payload), payload.slice(0, 180));
+  const confirmText = await page.$eval('#confirm-stage', (el) => el.innerText);
+  record(tag + ' confirmation hides payload and internal notes', !/instant-quote-wizard-draft/.test(confirmText) && !/Apps Script/.test(confirmText) && /Joel will review this estimate/.test(confirmText), confirmText.slice(0, 180));
   record(tag + ' dry-run confirmation', /instant-quote-wizard-draft/.test(payload) && /"dryRun": true/.test(payload) && /"enableSubmit": false/.test(payload), payload.slice(0, 120));
   record(tag + ' payload has contact', /buyer@example.com/.test(payload) && /Test Buyer/.test(payload));
-  record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin":/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload) && /"has_3d_surfacing":/.test(payload) && /"freeform_area_in2":/.test(payload) && /"planar_faces":/.test(payload), payload.slice(0, 200));
+  record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin": null/.test(payload) && /"estimatedOperationCount": null/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload) && /"has_3d_surfacing":/.test(payload) && /"freeform_area_in2":/.test(payload) && /"planar_faces":/.test(payload), payload.slice(0, 200));
   await shot(page, tag + '_04_dry_run.png');
 
   const livePosts = posts.filter((url) => /script\.google\.com/.test(url));
@@ -308,7 +311,7 @@ async function runViewport(browser, width, height, tag) {
   await reset(page);
   await upload(page, path.join(FIXTURES, 'large_plate.step'));
   body = await text(page, '#estimate-body');
-  record(tag + ' large part manual envelope', /hand quote/i.test(body) && /work envelope/.test(body), body.slice(0, 180));
+  record(tag + ' large part manual envelope', /hand quote/i.test(body) && /larger than our machine can hold/.test(body) && !/VF-1/.test(body) && !/envelope/.test(body), body.slice(0, 180));
   if (tag === 'desktop') await shot(page, 'desktop_manual_large.png');
 
   // IGES optional
@@ -335,6 +338,42 @@ async function runViewport(browser, width, height, tag) {
   await page.close();
 }
 
+async function runProductionHost(browser) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1440, height: 1100, deviceScaleFactor: 1 });
+  const production = 'http://gatecityprecision.com:8080/quote/';
+  await page.goto(production, { waitUntil: 'networkidle0' });
+  const host = await page.evaluate(() => location.hostname);
+  const mockLoaded = await page.evaluate(() => !!window.GCP_FAKE_PRICING || !!document.querySelector('script[src="mock-pricing.js"]'));
+  record('production host is gatecityprecision.com', host === 'gatecityprecision.com', host);
+  record('production host does not load the mock script', mockLoaded === false, String(mockLoaded));
+
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  const empty = await text(page, '#estimate-body');
+  record(
+    'production empty endpoint shows review with no price or mock',
+    /Send for review/.test(empty) && /We'll review your part and send a price within one business day\./.test(empty) && !/\$[0-9]/.test(empty) && !/mock/i.test(empty) && !/cycle time/i.test(empty),
+    empty.slice(0, 220)
+  );
+
+  await page.goto(production, { waitUntil: 'networkidle0' });
+  await page.evaluate(() => {
+    window.GCP_QUOTE_SETTINGS.PRICING_ENDPOINT = 'http://127.0.0.1:9/';
+    window.GCP_QUOTE_SETTINGS.PRICING_TIMEOUT_MS = 1500;
+  });
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
+  const failed = await text(page, '#estimate-body');
+  const mockStillAbsent = await page.evaluate(() => !window.GCP_FAKE_PRICING);
+  record(
+    'production failing endpoint shows review with no price or mock',
+    mockStillAbsent && /Send for review/.test(failed) && /We'll review your part and send a price within one business day\./.test(failed) && !/\$[0-9]/.test(failed) && !/mock/i.test(failed),
+    failed.slice(0, 220)
+  );
+  await page.close();
+}
+
 (async () => {
   fs.mkdirSync(ARTIFACTS, { recursive: true });
   const mock = spawn(process.execPath, [path.join(__dirname, 'mock-pricing-server.js')], {
@@ -355,11 +394,12 @@ async function runViewport(browser, width, height, tag) {
   const browser = await puppeteer.launch({
     executablePath: CHROME,
     headless: 'new',
-    args: ['--no-sandbox', '--enable-webgl', '--ignore-gpu-blocklist', '--disable-gpu-sandbox']
+    args: ['--no-sandbox', '--enable-webgl', '--ignore-gpu-blocklist', '--disable-gpu-sandbox', '--host-resolver-rules=MAP gatecityprecision.com 127.0.0.1, MAP www.gatecityprecision.com 127.0.0.1']
   });
   try {
     await runViewport(browser, 1440, 1100, 'desktop');
     await runViewport(browser, 390, 844, 'mobile');
+    await runProductionHost(browser);
   } finally {
     await browser.close();
     mock.kill();

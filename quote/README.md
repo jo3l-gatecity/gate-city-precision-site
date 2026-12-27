@@ -4,7 +4,7 @@ This folder is a draft `/quote` page for Gate City Precision. It is not linked f
 
 - CAD parsing and the 3D preview run in the browser.
 - The browser sends part measurements and customer choices to `PRICING_ENDPOINT`. It does not contain shop rates, markups, or the pricing formula.
-- `PRICING_ENDPOINT` is empty in this draft. On the preview and in local development, an empty endpoint shows a clearly labeled fake mock price for every finish and quality add-on. The live domain still shows no price until the private endpoint is set. If the private endpoint is set but down or slow, the page shows no instant price and asks the customer to send the part for review.
+- `PRICING_ENDPOINT` is empty in this draft. Fake mock prices and the preview notice are used only on localhost, `127.0.0.1`, and `*.apps.grok.bot`. On any other host, including `gatecityprecision.com`, an empty, failed, or slow pricing endpoint shows no price and asks the customer to send the part for review. The customer estimate does not show cycle time, operation count, or other internal calculation details.
 - `quote/mock-pricing.js` and `quote/tests/mock-pricing-server.js` use the same clearly fake numbers. They are not shop prices.
 - The only process is CNC milling. Payload `process` is always `milling`.
 - Hand review is only for a file that cannot be measured, tight tolerance, a round-looking part, and a part that does not fit the mill envelope. Titanium, quantities of 100 or more, ITAR or CUI, every offered finish, and the quality add-ons still get an instant estimate. An ITAR or CUI answer leaves the CAD file out of the payload and keeps the `itar_cui` flag.
