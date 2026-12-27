@@ -78,6 +78,20 @@ function waitForServer() {
     const leaked = JSON.stringify(priced.json);
     assert.ok(!/MACHINE_RATE|pricePerCubicInch|cutEfficiency|MATERIAL_MARKUP/.test(leaked));
 
+    const surfaced = await post({
+      measurements: { bboxIn: [2, 2, 1], volumeIn3: 3, surfaceAreaIn2: 10, faceCount: 6 },
+      process: 'milling',
+      materialId: 'al-6061',
+      tolerance: 'standard',
+      quantity: 1,
+      leadTime: 'standard',
+      itarCui: 'no',
+      has_3d_surfacing: true,
+      freeform_area_in2: 4
+    });
+    assert.strictEqual(surfaced.json.manual, false);
+    assert.strictEqual(surfaced.json.perPart, priced.json.perPart + 7);
+
     const titanium = await post({
       measurements: { bboxIn: [2, 2, 1], volumeIn3: 3, surfaceAreaIn2: 10, faceCount: 6 },
       process: 'milling',

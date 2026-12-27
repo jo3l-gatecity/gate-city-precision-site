@@ -9,6 +9,7 @@ This folder is a draft `/quote` page for Gate City Precision. It is not linked f
 - The only process is CNC milling. Payload `process` is always `milling`.
 - Turning or lathe work goes through Request a Quote on the homepage.
 - If the roundness check flags a part, `looks_round` is true and the request goes to a hand quote.
+- Each B-rep face is classed as planar, 2.5D wall, or freeform from its triangle normals. A part counts as 3D surfacing only when freeform area is above 0.5 in² and above 3% of classified face area. Those detection thresholds live in `quote-settings.js`. Surfacing parts still get an instant estimate.
 - Finish choices are as-machined, bead blast, Type II anodize clear, and Type II anodize black.
 - Quality choices are Certificate of Conformance, dimensional inspection report, and AS9102 First Article.
 - `ENABLE_SUBMIT` is `false`, so Send for review is a dry run.
@@ -40,6 +41,14 @@ These flat payload fields are the planned quote-sheet columns for a later job-fi
 | Volume | `volumeIn3` | cubic inches |
 | Surface area | `surfaceAreaIn2` | square inches |
 | Face count | `faceCount` | integer |
+| 3D surfacing | `has_3d_surfacing` | boolean |
+| Freeform area | `freeform_area_in2` | square inches |
+| Freeform area share | `freeform_area_pct` | percent of classified face area |
+| Planar area | `planar_area_in2` | square inches |
+| 2.5D wall area | `wall_area_in2` | square inches |
+| Planar faces | `planar_faces` | integer |
+| 2.5D wall faces | `wall_faces` | integer |
+| Freeform faces | `freeform_faces` | integer |
 | Looks round | `looks_round` | boolean |
 | Process | `process` | `milling` |
 | Estimated operations | `estimatedOperationCount` | integer |

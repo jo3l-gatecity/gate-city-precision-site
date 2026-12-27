@@ -59,6 +59,11 @@ function fakePrice(payload) {
     reasons.push('oversize');
     messages.push('Part is larger than the placeholder VF-1 / VF-2 class work envelope (20 × 16 × 20 in).');
   }
+  // Fake review cutoff for the local mock only. Not a shop limit.
+  if (Number(payload.freeform_area_in2) > 500) {
+    reasons.push('freeform_area');
+    messages.push('This mock sends very large freeform areas to a hand quote.');
+  }
 
   const result = {
     ok: true,
@@ -78,7 +83,8 @@ function fakePrice(payload) {
 
   function row(quantity) {
     const rush = payload.leadTime === 'rush' ? 1.2 : 1;
-    const each = money((20 + (payload.beadBlast ? 3 : 0) + (payload.anodize ? 4 : 0) + (payload.dimensionalReport ? 2 : 0) + (payload.firstArticle ? 5 : 0) + (payload.certificateOfConformance ? 1 : 0) + (100 / quantity)) * rush);
+    const surfacing = payload.has_3d_surfacing ? 7 : 0;
+    const each = money((20 + surfacing + (payload.beadBlast ? 3 : 0) + (payload.anodize ? 4 : 0) + (payload.dimensionalReport ? 2 : 0) + (payload.firstArticle ? 5 : 0) + (payload.certificateOfConformance ? 1 : 0) + (100 / quantity)) * rush);
     return {
       quantity: quantity,
       perPart: each,

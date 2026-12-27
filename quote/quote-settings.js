@@ -30,7 +30,16 @@
       { id: 'delrin', label: 'Delrin', quoteOnly: false },
       { id: 'titanium', label: 'Titanium', quoteOnly: true }
     ],
-    QUANTITY_BREAKS: [1, 5, 10, 25, 50]
+    QUANTITY_BREAKS: [1, 5, 10, 25, 50],
+
+    // Detection only. A part counts as 3D surfacing when freeform area is
+    // above both of these. Small fillets, chamfers, and edge breaks stay below them.
+    SURFACING_MIN_AREA_IN2: 0.5,
+    SURFACING_MIN_AREA_PCT: 3,
+    // Face normals within about 8 degrees count as planar.
+    SURFACING_PLANAR_DOT: 0.99,
+    // A 2.5D wall has every normal within about 7 degrees of perpendicular to X, Y, or Z.
+    SURFACING_WALL_AXIS_TOL: 0.12
   };
 
   if (typeof module === 'object' && module.exports) {

@@ -136,6 +136,22 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' process choice removed', processChoiceGone && /CNC milling/.test(turningNote) && /Request a Quote/.test(turningNote), turningNote.trim());
   const priceText = await text(page, '#estimate-body');
   record(tag + ' clock estimate shown', /per part/.test(priceText) && /cycle time/.test(priceText), priceText.slice(0, 200));
+  record(tag + ' clock is not flagged for 3D surfacing', !/3D surfaces detected/.test(priceText), priceText.slice(0, 180));
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'filleted_block.step'));
+  const filletedPrice = await text(page, '#estimate-body');
+  record(tag + ' filleted block stays prismatic', /per part/.test(filletedPrice) && !/3D surfaces detected/.test(filletedPrice), filletedPrice.slice(0, 180));
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'sculpted_dome.step'));
+  const sculptedPrice = await text(page, '#estimate-body');
+  record(tag + ' sculpted dome gets an instant surfacing estimate', /per part/.test(sculptedPrice) && /3D surfaces detected, surfacing time included\./.test(sculptedPrice) && !/hand quote/i.test(sculptedPrice), sculptedPrice.slice(0, 220));
+  await shot(page, tag + '_surfacing_estimate.png');
+
+  await reset(page);
+  await upload(page, path.join(FIXTURES, 'clock_template.step'));
+  await waitEstimate(page);
   const disclaimer = await text(page, '.estimate-disclaimer');
   record(tag + ' exact disclaimer', disclaimer === 'Estimate only, Joel confirms the final price within 1 business day.', disclaimer);
   await shot(page, tag + '_02_preview_estimate.png');
@@ -258,7 +274,7 @@ async function runViewport(browser, width, height, tag) {
   const payload = await text(page, '#payload-view');
   record(tag + ' dry-run confirmation', /instant-quote-wizard-draft/.test(payload) && /"dryRun": true/.test(payload) && /"enableSubmit": false/.test(payload), payload.slice(0, 120));
   record(tag + ' payload has contact', /buyer@example.com/.test(payload) && /Test Buyer/.test(payload));
-  record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin":/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload), payload.slice(0, 200));
+  record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin":/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload) && /"has_3d_surfacing":/.test(payload) && /"freeform_area_in2":/.test(payload) && /"planar_faces":/.test(payload), payload.slice(0, 200));
   await shot(page, tag + '_04_dry_run.png');
 
   const livePosts = posts.filter((url) => /script\.google\.com/.test(url));

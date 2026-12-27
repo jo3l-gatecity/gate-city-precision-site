@@ -274,6 +274,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       if (estimate.cycleTimeMin) {
         html += '<p class="lead-line">Estimated cycle time: ' + Number(estimate.cycleTimeMin).toFixed(1) + ' min across ' + estimate.operationCount + ' operations.</p>';
       }
+      if (state.measurements && state.measurements.has_3d_surfacing) {
+        html += '<p class="lead-line">3D surfaces detected, surfacing time included.</p>';
+      }
       html += '<ul class="breakdown-list">';
       (cur.finishLines || []).forEach(function (line) {
         html += '<li>' + line.label + ': ' + money(line.cost) + ', +' + line.extraLeadDays + ' days</li>';
@@ -307,6 +310,14 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       parseFailed: !!options.parseFailed,
       looksRound: !!options.looksRound,
       looks_round: !!options.looksRound,
+      has_3d_surfacing: !!(options.measurements && options.measurements.has_3d_surfacing),
+      freeform_area_in2: options.measurements ? Number(options.measurements.freeform_area_in2.toFixed(4)) : 0,
+      freeform_area_pct: options.measurements ? Number(options.measurements.freeform_area_pct.toFixed(2)) : 0,
+      planar_area_in2: options.measurements ? Number(options.measurements.planar_area_in2.toFixed(4)) : 0,
+      wall_area_in2: options.measurements ? Number(options.measurements.wall_area_in2.toFixed(4)) : 0,
+      planar_faces: options.measurements ? options.measurements.planar_faces : 0,
+      wall_faces: options.measurements ? options.measurements.wall_faces : 0,
+      freeform_faces: options.measurements ? options.measurements.freeform_faces : 0,
       process: 'milling',
       materialId: options.materialId,
       tolerance: options.tolerance,
@@ -549,6 +560,32 @@ import { OrbitControls } from './vendor/OrbitControls.js';
         roughness: 0.45
       });
       view.group.add(new THREE.Mesh(geometry, material));
+      var ranges = mesh._freeformRanges || [];
+      if (ranges.length && measurements.has_3d_surfacing) {
+        var freeIndex = [];
+        ranges.forEach(function (range) {
+          for (var t = range.first; t <= range.last; t++) {
+            freeIndex.push(mesh.index.array[t * 3], mesh.index.array[t * 3 + 1], mesh.index.array[t * 3 + 2]);
+          }
+        });
+        var freeGeometry = new THREE.BufferGeometry();
+        freeGeometry.setAttribute('position', new THREE.Float32BufferAttribute(mesh.attributes.position.array, 3));
+        if (mesh.attributes.normal) {
+          freeGeometry.setAttribute('normal', new THREE.Float32BufferAttribute(mesh.attributes.normal.array, 3));
+        } else {
+          freeGeometry.computeVertexNormals();
+        }
+        freeGeometry.setIndex(freeIndex);
+        var freeMaterial = new THREE.MeshStandardMaterial({
+          color: 0xf0c27a,
+          metalness: 0.2,
+          roughness: 0.4,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+          polygonOffsetUnits: -1
+        });
+        view.group.add(new THREE.Mesh(freeGeometry, freeMaterial));
+      }
     });
     var size = Math.max(measurements.bboxIn[0], measurements.bboxIn[1], measurements.bboxIn[2], 0.5);
     var center = [
@@ -726,6 +763,14 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       volumeIn3: state.measurements ? Number(state.measurements.volumeIn3.toFixed(4)) : null,
       surfaceAreaIn2: state.measurements ? Number(state.measurements.surfaceAreaIn2.toFixed(4)) : null,
       faceCount: state.measurements ? state.measurements.faceCount : null,
+      has_3d_surfacing: !!(state.measurements && state.measurements.has_3d_surfacing),
+      freeform_area_in2: state.measurements ? Number(state.measurements.freeform_area_in2.toFixed(4)) : null,
+      freeform_area_pct: state.measurements ? Number(state.measurements.freeform_area_pct.toFixed(2)) : null,
+      planar_area_in2: state.measurements ? Number(state.measurements.planar_area_in2.toFixed(4)) : null,
+      wall_area_in2: state.measurements ? Number(state.measurements.wall_area_in2.toFixed(4)) : null,
+      planar_faces: state.measurements ? state.measurements.planar_faces : null,
+      wall_faces: state.measurements ? state.measurements.wall_faces : null,
+      freeform_faces: state.measurements ? state.measurements.freeform_faces : null,
       looks_round: !!state.looksRound,
       process: 'milling',
       estimatedOperationCount: estimate.operationCount || null,
