@@ -149,40 +149,57 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' standard tolerance priced', /per part/.test(body), body.slice(0, 80));
 
   await clickNext(page);
-  for (const finish of ['as-machined', 'bead-blast', 'anodize']) {
-    await clickSel(page, 'input[name="finish"][value="' + finish + '"]');
-    body = await text(page, '#estimate-body');
-    record(tag + ' finish ' + finish, /per part/.test(body), body.slice(0, 80));
-  }
+  if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_08_finish.png');
+  await clickSel(page, '#finish-blast');
+  body = await text(page, '#estimate-body');
+  record(tag + ' bead blast priced', /per part/.test(body) && /Bead blast/.test(body), body.slice(0, 160));
+  await clickSel(page, '#finish-anodize');
   const anodizeVisible = await page.$eval('#anodize-color-field', (el) => !el.hidden);
   record(tag + ' anodize color field', anodizeVisible);
-  await clickSel(page, 'input[name="finish"][value="as-machined"]');
+  await clickSel(page, '#next-step');
+  const finishErr = await text(page, '#finish-error');
+  record(tag + ' anodize requires color', /anodize color/i.test(finishErr), finishErr);
+  await clickSel(page, 'input[name="anodizeColor"][value="black"]');
+  body = await text(page, '#estimate-body');
+  record(tag + ' blast plus black anodize priced', /Bead blast with anodize/.test(body) && /anodize black/.test(body), body.slice(0, 200));
+  await clickSel(page, '#finish-special');
+  body = await text(page, '#estimate-body');
+  record(tag + ' special finish routes to hand quote', /hand quote/i.test(body) && /Masking/.test(body), body.slice(0, 160));
+  await clickSel(page, '#finish-special');
+  await clickSel(page, '#finish-blast');
+  await clickSel(page, '#finish-anodize');
+  body = await text(page, '#estimate-body');
+  record(tag + ' neither finish restores as-machined price', /per part/.test(body) && !/Bead blast/.test(body), body.slice(0, 80));
 
   await clickNext(page);
-  await clickSel(page, '#addon-inspection');
+  await clickSel(page, '#addon-dimensional');
   body = await text(page, '#estimate-body');
   let drawingShown = await page.$eval('#drawing-field', (el) => !el.hidden);
-  record(tag + ' inspection priced and shows drawing', drawingShown && /per part/.test(body) && /Inspection report/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
+  record(tag + ' dimensional report priced and shows drawing', drawingShown && /per part/.test(body) && /Dimensional report/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
   await clickSel(page, '#next-step');
   const drawingErr = await text(page, '#drawing-error');
-  record(tag + ' drawing required for inspection', /drawing PDF/i.test(drawingErr), drawingErr);
+  record(tag + ' drawing required for dimensional report', /drawing PDF/i.test(drawingErr), drawingErr);
   const drawingInput = await page.$('#drawing-file');
   await drawingInput.uploadFile(path.join(FIXTURES, 'drawing.pdf'));
   await page.waitForFunction(() => !document.getElementById('drawing-ok').hidden);
   if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_03_addons_drawing.png');
 
-  await clickSel(page, '#addon-inspection'); // uncheck inspection, keep? wait, click toggles off
-  // re-check inspection off, check FAI only
-  const inspectionChecked = await page.$eval('#addon-inspection', (el) => el.checked);
-  if (inspectionChecked) await clickSel(page, '#addon-inspection');
+  await clickSel(page, '#addon-dimensional');
+  await clickSel(page, '#addon-coc');
+  drawingShown = await page.$eval('#drawing-field', (el) => !el.hidden);
+  body = await text(page, '#estimate-body');
+  record(tag + ' certificate alone needs no drawing', !drawingShown && /Certificate of conformance/.test(body), body.slice(0, 160));
+  await clickSel(page, '#addon-coc');
   await clickSel(page, '#addon-fai');
   body = await text(page, '#estimate-body');
-  record(tag + ' FAI only priced', /per part/.test(body) && /AS9102/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
-  await clickSel(page, '#addon-inspection');
+  record(tag + ' FAI priced', /per part/.test(body) && /AS9102/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
+  await clickSel(page, '#addon-100');
+  await clickSel(page, '#addon-cmm');
   body = await text(page, '#estimate-body');
-  record(tag + ' inspection and FAI together', /per part/.test(body) && /Inspection report/.test(body) && /AS9102/.test(body) && !/hand quote/i.test(body), body.slice(0, 200));
+  record(tag + ' inspection add-ons together', /100% inspection/.test(body) && /CMM report/.test(body) && /AS9102/.test(body), body.slice(0, 220));
   if (tag === 'desktop' || tag === 'mobile') await shot(page, tag + '_05_estimate_addons.png');
-  await clickSel(page, '#addon-inspection');
+  await clickSel(page, '#addon-100');
+  await clickSel(page, '#addon-cmm');
   await clickSel(page, '#addon-fai');
   body = await text(page, '#estimate-body');
   record(tag + ' add-ons cleared restores price', /per part/.test(body), body.slice(0, 80));

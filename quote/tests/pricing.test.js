@@ -53,14 +53,14 @@ assert.ok(clockQuote.current.orderTotal + 1e-9 >= clockQuote.current.costFloor);
 assert.ok(clockQuote.current.perPartLow + 1e-9 >= clockQuote.current.costFloor / clockQuote.current.quantity);
 
 const qty10 = pricing.priceForQuantity(clock, {
-  materialId: 'al-6061', finishId: 'as-machined', process: 'mill', tolerance: 'standard', leadTime: 'standard'
+  materialId: 'al-6061', process: 'mill', tolerance: 'standard', leadTime: 'standard'
 }, 10, config);
 assert.ok(Math.abs(qty10.programmingCost - clockQuote.current.programmingCost) < 1e-9, 'programming is charged once per order');
 
 const discounted = JSON.parse(JSON.stringify(config));
 discounted.DISCOUNT = 0.90;
 const floored = pricing.priceForQuantity(clock, {
-  materialId: 'al-6061', finishId: 'as-machined', process: 'mill', tolerance: 'standard', leadTime: 'standard'
+  materialId: 'al-6061', process: 'mill', tolerance: 'standard', leadTime: 'standard'
 }, 1, discounted);
 assert.ok(floored.orderTotal + 1e-9 >= floored.costFloor);
 assert.ok(floored.floorApplied);
@@ -70,7 +70,6 @@ const titanium = pricing.estimate({
   process: 'mill',
   materialId: 'titanium',
   tolerance: 'standard',
-  finishId: 'as-machined',
   quantity: 1,
   leadTime: 'standard'
 }, config);
@@ -82,7 +81,6 @@ const tight = pricing.estimate({
   process: 'mill',
   materialId: 'al-6061',
   tolerance: 'tight',
-  finishId: 'as-machined',
   quantity: 1,
   leadTime: 'standard'
 }, config);
@@ -103,7 +101,6 @@ const large = pricing.estimate({
   process: 'mill',
   materialId: 'al-6061',
   tolerance: 'standard',
-  finishId: 'as-machined',
   quantity: 1,
   leadTime: 'standard'
 }, config);
@@ -115,48 +112,123 @@ const roundOversize = pricing.estimate({
   process: 'mill',
   materialId: 'al-6061',
   tolerance: 'standard',
-  finishId: 'as-machined',
   quantity: 1,
   leadTime: 'standard'
 }, config);
 assert.strictEqual(roundOversize.manual, true);
 assert.ok(roundOversize.reasons.some((r) => /work envelope/.test(r)));
 
-const inspection = pricing.estimate({
+assert.strictEqual(config.FINISHES.beadBlast.lot, 275);
+assert.strictEqual(config.ADDONS.find((a) => a.id === 'firstArticle').lot, 695);
+
+const blast = pricing.finishQuote({ beadBlast: true }, 1, config);
+assert.strictEqual(blast.cost, 277);
+assert.strictEqual(blast.leadDays, 3);
+
+const black = pricing.finishQuote({ anodize: true, anodizeColor: 'black' }, 1, config);
+assert.strictEqual(black.cost, 327);
+assert.strictEqual(black.leadDays, 5);
+
+const blastBlack = pricing.finishQuote({ beadBlast: true, anodize: true, anodizeColor: 'black' }, 1, config);
+assert.strictEqual(blastBlack.cost, 325 + 120 + 2 + 2);
+assert.strictEqual(blastBlack.leadDays, 5);
+
+const clear = pricing.finishQuote({ anodize: true, anodizeColor: 'clear' }, 1, config);
+assert.strictEqual(clear.cost, 302);
+assert.strictEqual(clear.leadDays, 5);
+
+const color = pricing.finishQuote({ anodize: true, anodizeColor: 'gold' }, 1, config);
+assert.strictEqual(color.cost, 353);
+assert.strictEqual(color.leadDays, 8);
+
+const blastWithoutColor = pricing.finishQuote({ beadBlast: true, anodize: true, anodizeColor: '' }, 1, config);
+assert.strictEqual(blastWithoutColor.cost, 277);
+
+const inspect100 = pricing.estimate({
+  measurements: clock, process: 'milling', materialId: 'al-6061', tolerance: 'standard',
+  quantity: 10, leadTime: 'standard', inspection100: true
+}, config);
+assert.strictEqual(inspect100.current.addonCostOrder, 175 + 12 * 10);
+assert.strictEqual(inspect100.leadTimeDays, 11);
+
+const cmm = pricing.estimate({
+  measurements: clock, process: 'milling', materialId: 'al-6061', tolerance: 'standard',
+  quantity: 1, leadTime: 'standard', cmmReport: true
+}, config);
+assert.strictEqual(cmm.current.addonCostOrder, 325);
+assert.strictEqual(cmm.leadTimeDays, 15);
+
+const coc = pricing.estimate({
+  measurements: clock, process: 'milling', materialId: 'al-6061', tolerance: 'standard',
+  quantity: 1, leadTime: 'standard', certificateOfConformance: true
+}, config);
+assert.strictEqual(coc.current.addonCostOrder, 30);
+assert.strictEqual(coc.leadTimeDays, 10);
+
+const comboLead = pricing.estimate({
+  measurements: clock, process: 'milling', materialId: 'al-6061', tolerance: 'standard',
+  quantity: 1, leadTime: 'standard',
+  beadBlast: true, anodize: true, anodizeColor: 'black',
+  firstArticle: true, certificateOfConformance: true
+}, config);
+assert.strictEqual(comboLead.current.finishCostOrder, 325 + 120 + 2 + 2);
+assert.strictEqual(comboLead.current.addonCostOrder, 695 + 30);
+assert.strictEqual(comboLead.leadTimeDays, 10 + 5 + 10);
+assert.strictEqual(comboLead.current.outsideServicesMarkupApplied, false);
+
+const qty100 = pricing.estimate({
+  measurements: clock, process: 'milling', materialId: 'al-6061', tolerance: 'standard',
+  quantity: 100, leadTime: 'standard'
+}, config);
+assert.strictEqual(qty100.manual, true);
+
+const dimensional = pricing.estimate({
   measurements: clock,
-  process: 'mill',
+  process: 'milling',
   materialId: 'al-6061',
   tolerance: 'standard',
-  finishId: 'as-machined',
-  quantity: 5,
-  leadTime: 'rush',
-  inspectionReport: true
+  quantity: 1,
+  leadTime: 'standard',
+  dimensionalReport: true
 }, config);
-assert.strictEqual(inspection.manual, false);
-assert.ok(inspection.current.addonCostOrder > 0);
-assert.strictEqual(inspection.leadTimeDays, config.LEAD_TIME_DAYS.rush + config.ADDONS[0].extraLeadDays);
-assert.ok(inspection.current.orderTotal > clockQuote.current.orderTotal);
+assert.strictEqual(dimensional.manual, false);
+assert.strictEqual(dimensional.current.addonCostOrder, 175);
+assert.strictEqual(dimensional.leadTimeDays, 11);
+assert.ok(dimensional.current.orderTotal > clockQuote.current.orderTotal);
+
+const special = pricing.estimate({
+  measurements: clock,
+  process: 'milling',
+  materialId: 'al-6061',
+  tolerance: 'standard',
+  quantity: 1,
+  leadTime: 'standard',
+  finishSpecial: true
+}, config);
+assert.strictEqual(special.manual, true);
 
 [1, 10, 50].forEach(function (qty) {
   const base = pricing.estimate({
-    measurements: clock, process: 'mill', materialId: 'al-6061', tolerance: 'standard',
-    finishId: 'as-machined', quantity: qty, leadTime: 'standard'
+    measurements: clock, process: 'milling', materialId: 'al-6061', tolerance: 'standard',
+    quantity: qty, leadTime: 'standard'
   }, config);
-  const withInspection = pricing.estimate({
-    measurements: clock, process: 'mill', materialId: 'al-6061', tolerance: 'standard',
-    finishId: 'as-machined', quantity: qty, leadTime: 'standard', inspectionReport: true
+  const withBlast = pricing.estimate({
+    measurements: clock, process: 'milling', materialId: 'al-6061', tolerance: 'standard',
+    quantity: qty, leadTime: 'standard', beadBlast: true
   }, config);
   const withFai = pricing.estimate({
-    measurements: clock, process: 'mill', materialId: 'al-6061', tolerance: 'standard',
-    finishId: 'as-machined', quantity: qty, leadTime: 'standard', firstArticle: true
+    measurements: clock, process: 'milling', materialId: 'al-6061', tolerance: 'standard',
+    quantity: qty, leadTime: 'standard', firstArticle: true
   }, config);
   assert.strictEqual(base.manual, false);
-  assert.strictEqual(withInspection.manual, false);
+  assert.strictEqual(withBlast.manual, false);
   assert.strictEqual(withFai.manual, false);
-  assert.ok(withInspection.current.orderTotal > base.current.orderTotal);
+  assert.strictEqual(withBlast.current.finishCostOrder, 275 + 2 * qty);
+  assert.strictEqual(withFai.current.addonCostOrder, 695);
+  assert.ok(withBlast.current.orderTotal > base.current.orderTotal);
   assert.ok(withFai.current.orderTotal > base.current.orderTotal);
-  assert.strictEqual(withInspection.leadTimeDays, config.LEAD_TIME_DAYS.standard + config.ADDONS[0].extraLeadDays);
-  assert.strictEqual(withFai.leadTimeDays, config.LEAD_TIME_DAYS.standard + config.ADDONS[1].extraLeadDays);
+  assert.strictEqual(withBlast.leadTimeDays, 13);
+  assert.strictEqual(withFai.leadTimeDays, 20);
 });
 
 assert.ok(!config.TURN_ENVELOPE_IN);
@@ -171,7 +243,7 @@ const block = {
 };
 const blockQuote = pricing.priceForQuantity(block, {
   materialId: 'ss-304',
-  finishId: 'bead-blast',
+  beadBlast: true,
   process: 'mill',
   tolerance: 'standard',
   leadTime: 'rush'
@@ -200,7 +272,6 @@ const roundQuote = pricing.estimate({
   looksRound: true,
   materialId: 'al-6061',
   tolerance: 'standard',
-  finishId: 'as-machined',
   quantity: 1,
   leadTime: 'standard'
 }, config);
@@ -213,7 +284,6 @@ const millTurn = pricing.estimate({
   looksRound: false,
   materialId: 'al-6061',
   tolerance: 'standard',
-  finishId: 'as-machined',
   quantity: 1,
   leadTime: 'standard'
 }, config);

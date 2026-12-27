@@ -4,15 +4,18 @@ This folder is a draft `/quote` page for Gate City Precision. It is not linked f
 
 - CAD parsing and the 3D preview run in the browser.
 - `pricing-config.js` marks workbook rates as `JOEL_RATE` and draft numbers as `PLACEHOLDER`.
-- Joel's rates: machine, setup, and programming at $105/hr, tooling at $3 per billable hour, 15% material markup, and 10% outside-services markup.
+- Joel's rates: machine, setup, and programming at $105/hr, tooling at $3 per billable hour, and 15% material markup.
+- The 10% outside-services markup stays in the config but is not applied to finishes or quality add-ons. Bob's prices are final customer prices and already include his markup, surcharges, and handling fee.
 - Programming minutes are a placeholder based on face count and operations, charged once per order.
-- Cost floor: an estimate cannot go below machine time, setup, programming, marked-up material, tooling, marked-up outside services, and the placeholder minimum order.
+- Cost floor: an estimate cannot go below machine time, setup, programming, marked-up material, tooling, Bob's finish and quality charges, and the placeholder minimum order.
 - Competitiveness settings live in the `COMPETITIVENESS` section: placeholder range width, optional discount that cannot break the floor, minimum order, and rush premium.
 - The Haas small-VMC machine profile drives the work-envelope check and the derived removal rate.
 - Process choices are `Milling only` and `Milling + turning`. Payload `process` is `milling` or `milling_turning`.
 - Milling + turning skips the instant price and goes to Send for review. No turning cost, setup, or envelope is calculated.
 - If the roundness check flags a part, `looks_round` is true and the request goes to a hand quote even when Milling only is selected.
-- Inspection report and AS9102 first article are instant-priced add-ons. Their per-part charge, lot charge, and extra lead days are placeholders until Bob sets the real prices. The 10% outside-services markup applies to those charges.
+- Finish and quality prices are Bob's final customer prices, labeled `BOB_PRICE`. A lot charge is once per order.
+- Blast plus anodize from the same vendor charges the anodize lot plus a $120 blast minimum, instead of the full $275 blast lot, plus both per-part prices. The lead time is the longer of the two finish lead times, not the sum. That same-vendor rule is an assumption until Bob confirms it.
+- Lead time is the base lead time, plus the largest finish lead time, plus the largest inspection or quality lead time. Days are not stacked across every selected item.
 - `ENABLE_SUBMIT` is `false`, so Send for review is a dry run.
 - Job-fit rating is not built. The payload already stores the fields a later rating would read.
 
@@ -43,8 +46,15 @@ These flat payload fields are the planned quote-sheet columns for a later job-fi
 | Material | `material` | text |
 | Tolerance | `tolerance` | `standard` or `tight` |
 | Finish | `finish` | text |
-| Inspection report | `inspectionReport` | boolean |
+| Bead blast | `beadBlast` | boolean |
+| Anodize | `anodize` | boolean |
+| Anodize color | `anodizeColor` | text |
+| Special finish | `finishSpecial` | boolean |
+| Dimensional report | `dimensionalReport` | boolean |
+| 100% inspection | `inspection100` | boolean |
+| CMM report | `cmmReport` | boolean |
 | First article | `firstArticle` | boolean |
+| Certificate of conformance | `certificateOfConformance` | boolean |
 | Quantity | `quantity` | pieces |
 | Lead time | `leadTime` | `standard` or `rush` |
 | ITAR or CUI | `itarCui` | `yes` or `no` |

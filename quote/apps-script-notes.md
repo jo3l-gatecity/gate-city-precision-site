@@ -26,7 +26,7 @@ To accept the wizard payload without breaking the current popup form:
 - Keep file `role` so CAD and drawing PDFs can be stored separately.
 - Raise the practical upload size toward 50 MB, knowing Apps Script and Drive have their own limits.
 - If `itarCui` is `yes`, reject CAD storage and tell the customer to use the secure manual path.
-- If inspection or first article is requested, require the drawing PDF.
+- If a dimensional report, 100% inspection, CMM report, or FAI is requested, require the drawing PDF. A certificate of conformance alone does not require a drawing.
 - Store the placeholder estimate as an estimate only. Joel still confirms the final price.
 - Keep returning `{"ok":true}` so the browser client can detect success.
 - Optionally email the customer a copy. The current form does not do that.

@@ -39,6 +39,9 @@
     TOOLING_ALLOWANCE_USD_PER_HOUR: 3,
     // JOEL_RATE, source: Joel's quote workbook.
     MATERIAL_MARKUP: 0.15,
+    // JOEL_RATE, source: Joel's quote workbook.
+    // Unused for finishes and quality add-ons: Bob's prices are final customer
+    // prices and already include his markup, surcharges, and handling fee.
     OUTSIDE_SERVICES_MARKUP: 0.10,
 
     // PLACEHOLDER: programming minutes charged once per order, like setup.
@@ -211,20 +214,29 @@
       }
     ],
 
-    FINISHES: [
-      { id: 'as-machined', label: 'As-machined', addonPerPart: 0, addonFlat: 0 },          // PLACEHOLDER
-      { id: 'bead-blast', label: 'Bead blast', addonPerPart: 8, addonFlat: 15 },           // PLACEHOLDER
-      { id: 'anodize', label: 'Anodize', addonPerPart: 18, addonFlat: 25 }                 // PLACEHOLDER
-    ],
+    // BOB_PRICE, source: Bob's vendor pricing. Final customer prices.
+    // Lot charges are once per order. Do not apply OUTSIDE_SERVICES_MARKUP.
+    FINISHES: {
+      beadBlast: { lot: 275, perPart: 2, extraLeadDays: 3 },
+      blastMinimumWithAnodize: 120,
+      anodize: {
+        clear: { lot: 300, perPart: 2, extraLeadDays: 5 },
+        black: { lot: 325, perPart: 2, extraLeadDays: 5 },
+        color: { lot: 350, perPart: 3, extraLeadDays: 8 }
+      }
+    },
 
-    // PLACEHOLDER add-on prices. Bob is still working out the real vendor charges.
-    // Outside-services markup is applied on top of these amounts.
+    // BOB_PRICE, source: Bob's vendor pricing. Final customer prices.
+    // Lot or flat charges are once per order. Do not apply OUTSIDE_SERVICES_MARKUP.
     ADDONS: [
-      { id: 'inspection', label: 'Inspection report', perPart: 12, flatLot: 25, extraLeadDays: 2 },   // PLACEHOLDER
-      { id: 'firstArticle', label: 'AS9102 first article', perPart: 35, flatLot: 75, extraLeadDays: 5 } // PLACEHOLDER
+      { id: 'dimensionalReport', flag: 'dimensionalReport', label: 'Dimensional report, in-house, first piece', lot: 175, perPart: 0, extraLeadDays: 1, needsDrawing: true },
+      { id: 'inspection100', flag: 'inspection100', label: '100% inspection', lot: 175, perPart: 12, extraLeadDays: 1, needsDrawing: true },
+      { id: 'cmmReport', flag: 'cmmReport', label: 'Outside lab or CMM report', lot: 325, perPart: 0, extraLeadDays: 5, needsDrawing: true },
+      { id: 'firstArticle', flag: 'firstArticle', label: 'AS9102 FAI, outsourced', lot: 695, perPart: 0, extraLeadDays: 10, needsDrawing: true },
+      { id: 'certificateOfConformance', flag: 'certificateOfConformance', label: 'Certificate of conformance', lot: 30, perPart: 0, extraLeadDays: 0, needsDrawing: false }
     ],
 
-    ANODIZE_COLORS: ['Clear', 'Black', 'Blue', 'Red', 'Gold'] // PLACEHOLDER color list
+    ANODIZE_COLORS: ['clear', 'black', 'blue', 'red', 'gold']
   };
 
   if (typeof module === 'object' && module.exports) {

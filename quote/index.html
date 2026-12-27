@@ -105,21 +105,34 @@
 
               <section class="step-panel" data-step="finish" hidden aria-labelledby="step-finish-title">
                 <h2 id="step-finish-title">Finish</h2>
-                <div id="finish-choices"></div>
-                <div class="field" id="anodize-color-field" hidden>
-                  <label for="anodize-color">Anodize color</label>
-                  <select id="anodize-color" name="anodizeColor"></select>
-                </div>
+                <p class="help">Choose bead blast, anodize, both, or neither. Leave both unchecked for as-machined.</p>
+                <label class="choice"><input type="checkbox" id="finish-blast" name="beadBlast"> Bead blast</label>
+                <label class="choice"><input type="checkbox" id="finish-anodize" name="anodize"> Type II anodize</label>
+                <fieldset class="lead-pick" id="anodize-color-field" hidden>
+                  <legend>Anodize color</legend>
+                  <label class="choice"><input type="radio" name="anodizeColor" value="clear"> Clear</label>
+                  <label class="choice"><input type="radio" name="anodizeColor" value="black"> Black</label>
+                  <label class="choice"><input type="radio" name="anodizeColor" value="blue"> Blue</label>
+                  <label class="choice"><input type="radio" name="anodizeColor" value="red"> Red</label>
+                  <label class="choice"><input type="radio" name="anodizeColor" value="gold"> Gold</label>
+                </fieldset>
+                <label class="choice"><input type="checkbox" id="finish-special" name="finishSpecial"> Masking, plugging, or a special color</label>
+                <p class="help">Masking, plugging, or a special color routes this quote to Joel for a hand quote.</p>
+                <p class="file-error" id="finish-error" role="alert" hidden></p>
               </section>
 
               <section class="step-panel" data-step="addons" hidden aria-labelledby="step-addons-title">
-                <h2 id="step-addons-title">Optional add-ons</h2>
-                <p class="help">Inspection reports and AS9102 first articles are outsourced. Placeholder prices and extra lead days are added to the estimate. Attach a drawing PDF when either add-on is checked.</p>
-                <label class="choice"><input type="checkbox" id="addon-inspection" name="inspectionReport"> Inspection report</label>
-                <label class="choice"><input type="checkbox" id="addon-fai" name="firstArticle"> First article (AS9102)</label>
+                <h2 id="step-addons-title">Inspection and quality</h2>
+                <p class="help">These are final customer prices. A drawing PDF is required for the dimensional report, 100% inspection, CMM report, and FAI.</p>
+                <label class="choice"><input type="checkbox" id="addon-dimensional" name="dimensionalReport"> Dimensional report, in-house, first piece</label>
+                <label class="choice"><input type="checkbox" id="addon-100" name="inspection100"> 100% inspection</label>
+                <label class="choice"><input type="checkbox" id="addon-cmm" name="cmmReport"> Outside lab or CMM report, only if required</label>
+                <label class="choice"><input type="checkbox" id="addon-fai" name="firstArticle"> AS9102 FAI, outsourced</label>
+                <p class="help">Parts with more than about 60 characteristics are quoted by hand.</p>
+                <label class="choice"><input type="checkbox" id="addon-coc" name="certificateOfConformance"> Certificate of conformance</label>
                 <div class="field" id="drawing-field" hidden>
                   <label for="drawing-file">Drawing PDF</label>
-                  <p class="help">First article needs a ballooned drawing. Attach a PDF, up to 15 MB.</p>
+                  <p class="help">Attach a PDF, up to 15 MB.</p>
                   <input id="drawing-file" name="drawing" type="file" accept=".pdf,application/pdf">
                   <p class="file-error" id="drawing-error" role="alert" hidden></p>
                   <p class="file-ok" id="drawing-ok" hidden></p>

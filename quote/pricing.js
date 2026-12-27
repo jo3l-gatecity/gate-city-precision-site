@@ -53,6 +53,9 @@
     if (input.process === 'milling_turning') {
       reasons.push('Milling + turning parts are quoted by hand. We\'ll get back to you within one business day.');
     }
+    if (input.finishSpecial) {
+      reasons.push('Masking, plugging, or a special finish color is quoted by hand.');
+    }
     if (input.quantity >= 100) {
       reasons.push('Quantities of 100 or more are quoted by hand.');
     }
@@ -91,18 +94,55 @@
   }
 
   function selectedAddons(options, config) {
-    var selected = [];
-    if (options.inspectionReport) selected.push(addonById(config, 'inspection'));
-    if (options.firstArticle) selected.push(addonById(config, 'firstArticle'));
-    return selected.filter(Boolean);
+    return config.ADDONS.filter(function (addon) { return !!options[addon.flag]; });
+  }
+
+  function anodizeSpec(color, config) {
+    var key = String(color || '').toLowerCase();
+    if (key === 'clear') return config.FINISHES.anodize.clear;
+    if (key === 'black') return config.FINISHES.anodize.black;
+    if (key === 'blue' || key === 'red' || key === 'gold') return config.FINISHES.anodize.color;
+    return null;
+  }
+
+  function finishQuote(options, quantity, config) {
+    var lines = [];
+    var cost = 0;
+    var lead = 0;
+    var blast = !!options.beadBlast;
+    var anodize = !!options.anodize;
+    if (anodize) {
+      var spec = anodizeSpec(options.anodizeColor, config);
+      if (spec) {
+        var anodizeCost = spec.lot + spec.perPart * quantity;
+        cost += anodizeCost;
+        lead = Math.max(lead, spec.extraLeadDays);
+        lines.push({ label: 'Type II anodize ' + String(options.anodizeColor).toLowerCase(), cost: anodizeCost, extraLeadDays: spec.extraLeadDays });
+      }
+    }
+    var anodizePriced = anodize && !!anodizeSpec(options.anodizeColor, config);
+    if (blast && anodizePriced) {
+      var blastWithAnodize = config.FINISHES.blastMinimumWithAnodize + config.FINISHES.beadBlast.perPart * quantity;
+      cost += blastWithAnodize;
+      lead = Math.max(lead, config.FINISHES.beadBlast.extraLeadDays);
+      lines.push({ label: 'Bead blast with anodize', cost: blastWithAnodize, extraLeadDays: config.FINISHES.beadBlast.extraLeadDays });
+    } else if (blast) {
+      var blastCost = config.FINISHES.beadBlast.lot + config.FINISHES.beadBlast.perPart * quantity;
+      cost += blastCost;
+      lead = Math.max(lead, config.FINISHES.beadBlast.extraLeadDays);
+      lines.push({ label: 'Bead blast', cost: blastCost, extraLeadDays: config.FINISHES.beadBlast.extraLeadDays });
+    }
+    return { cost: cost, leadDays: lead, lines: lines };
   }
 
   function leadTimeDays(options, config) {
     var days = options.leadTime === 'rush' ? config.LEAD_TIME_DAYS.rush : config.LEAD_TIME_DAYS.standard;
+    var finishLead = finishQuote(options, 1, config).leadDays;
+    var inspectionLead = 0;
     selectedAddons(options, config).forEach(function (addon) {
-      days += addon.extraLeadDays;
+      inspectionLead = Math.max(inspectionLead, addon.extraLeadDays);
     });
-    return days;
+    return days + finishLead + inspectionLead;
   }
 
   function nonCutMinutes(measurements, process, config) {
@@ -131,7 +171,6 @@
 
   function priceForQuantity(measurements, options, quantity, config) {
     var material = findById(config.MATERIALS, options.materialId);
-    var finish = findById(config.FINISHES, options.finishId) || config.FINISHES[0];
     var process = 'mill';
     var allowance = config.STOCK_ALLOWANCE_IN;
     var stock = stockFromBbox(measurements.bboxIn, allowance);
@@ -159,21 +198,19 @@
     var programmingCost = programmingHours * config.PROGRAMMING_RATE_USD_PER_HOUR;
     var materialCostRaw = materialCost;
     materialCost = materialCostRaw * (1 + config.MATERIAL_MARKUP);
-    var finishVendorCost = finish.addonPerPart * quantity + finish.addonFlat;
-    var finishCostOrder = finishVendorCost * (1 + config.OUTSIDE_SERVICES_MARKUP);
+    var finish = finishQuote(options, quantity, config);
+    var finishCostOrder = finish.cost;
     var finishCost = finishCostOrder / quantity;
     var addonLines = selectedAddons(options, config).map(function (addon) {
-      var vendor = addon.perPart * quantity + addon.flatLot;
-      var marked = vendor * (1 + config.OUTSIDE_SERVICES_MARKUP);
+      var cost = addon.lot + addon.perPart * quantity;
       return {
         id: addon.id,
         label: addon.label,
-        vendorCost: vendor,
-        markedCost: marked,
+        cost: cost,
         extraLeadDays: addon.extraLeadDays
       };
     });
-    var addonCostOrder = addonLines.reduce(function (sum, line) { return sum + line.markedCost; }, 0);
+    var addonCostOrder = addonLines.reduce(function (sum, line) { return sum + line.cost; }, 0);
     var billableHours = machiningHours * quantity + setupHours + programmingHours;
     var toolingCost = billableHours * config.TOOLING_ALLOWANCE_USD_PER_HOUR;
     var toleranceMultiplier = config.TOLERANCE_MULTIPLIER[options.tolerance] || 1;
@@ -221,12 +258,13 @@
       programmingCost: programmingCost,
       billableHours: billableHours,
       toolingCost: toolingCost,
-      finishVendorCost: finishVendorCost,
+      finishLines: finish.lines,
       finishCost: finishCost,
       finishCostOrder: finishCostOrder,
+      finishLeadDays: finish.leadDays,
       addonLines: addonLines,
       addonCostOrder: addonCostOrder,
-      outsideServicesMarkup: config.OUTSIDE_SERVICES_MARKUP,
+      outsideServicesMarkupApplied: false,
       leadTimeDays: leadTimeDays(options, config),
       toleranceMultiplier: toleranceMultiplier,
       rushMultiplier: rushMultiplier,
@@ -290,6 +328,7 @@
     stockFromBbox: stockFromBbox,
     deriveCut: deriveCut,
     leadTimeDays: leadTimeDays,
+    finishQuote: finishQuote,
     money: money
   };
 

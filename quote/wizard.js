@@ -28,10 +28,15 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     looksRound: false,
     materialId: 'al-6061',
     tolerance: 'standard',
-    finishId: 'as-machined',
-    anodizeColor: 'Clear',
-    inspectionReport: false,
+    beadBlast: false,
+    anodize: false,
+    anodizeColor: '',
+    finishSpecial: false,
+    dimensionalReport: false,
+    inspection100: false,
+    cmmReport: false,
     firstArticle: false,
+    certificateOfConformance: false,
     quantity: 1,
     leadTime: 'standard',
     itarCui: '',
@@ -51,9 +56,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     measureList: document.getElementById('measure-list'),
     processReason: document.getElementById('process-reason'),
     materialChoices: document.getElementById('material-choices'),
-    finishChoices: document.getElementById('finish-choices'),
     anodizeField: document.getElementById('anodize-color-field'),
-    anodizeColor: document.getElementById('anodize-color'),
     drawingField: document.getElementById('drawing-field'),
     drawingFile: document.getElementById('drawing-file'),
     drawingError: document.getElementById('drawing-error'),
@@ -105,6 +108,14 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     return file.slice(0, 256).text();
   }
 
+  function finishLabel() {
+    var parts = [];
+    if (state.beadBlast) parts.push('Bead blast');
+    if (state.anodize) parts.push('Type II anodize' + (state.anodizeColor ? ' ' + state.anodizeColor : ''));
+    if (state.finishSpecial) parts.push('Masking, plugging, or special color');
+    return parts.length ? parts.join(' + ') : 'As-machined';
+  }
+
   function currentOptions() {
     return {
       measurements: state.measurements,
@@ -113,9 +124,15 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       looksRound: state.looksRound,
       materialId: state.materialId,
       tolerance: state.tolerance,
-      finishId: state.finishId,
-      inspectionReport: state.inspectionReport,
+      beadBlast: state.beadBlast,
+      anodize: state.anodize,
+      anodizeColor: state.anodizeColor,
+      finishSpecial: state.finishSpecial,
+      dimensionalReport: state.dimensionalReport,
+      inspection100: state.inspection100,
+      cmmReport: state.cmmReport,
       firstArticle: state.firstArticle,
+      certificateOfConformance: state.certificateOfConformance,
       quantity: state.quantity,
       leadTime: state.leadTime,
       itarCui: state.itarCui
@@ -141,35 +158,6 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       label.appendChild(input);
       label.appendChild(span);
       els.materialChoices.appendChild(label);
-    });
-
-    els.finishChoices.innerHTML = '';
-    config.FINISHES.forEach(function (finish) {
-      var label = document.createElement('label');
-      label.className = 'choice';
-      var input = document.createElement('input');
-      input.type = 'radio';
-      input.name = 'finish';
-      input.value = finish.id;
-      input.checked = finish.id === state.finishId;
-      input.addEventListener('change', function () {
-        state.finishId = finish.id;
-        els.anodizeField.hidden = finish.id !== 'anodize';
-        updateEstimate();
-      });
-      var span = document.createElement('span');
-      span.textContent = finish.label;
-      label.appendChild(input);
-      label.appendChild(span);
-      els.finishChoices.appendChild(label);
-    });
-
-    els.anodizeColor.innerHTML = '';
-    config.ANODIZE_COLORS.forEach(function (color) {
-      var option = document.createElement('option');
-      option.value = color;
-      option.textContent = color;
-      els.anodizeColor.appendChild(option);
     });
 
     els.qtyBreaks.innerHTML = '';
@@ -258,11 +246,11 @@ import { OrbitControls } from './vendor/OrbitControls.js';
         html += '<p class="lead-line">Placeholder cycle time: ' + estimate.cycleTimeMin.toFixed(1) + ' min across ' + estimate.operationCount + ' operations.</p>';
       }
       html += '<ul class="breakdown-list">';
-      if (cur.finishCostOrder) {
-        html += '<li>Finish: ' + money(cur.finishCostOrder) + ' including outside-services markup</li>';
-      }
+      (cur.finishLines || []).forEach(function (line) {
+        html += '<li>' + line.label + ': ' + money(line.cost) + ', +' + line.extraLeadDays + ' days</li>';
+      });
       (cur.addonLines || []).forEach(function (line) {
-        html += '<li>' + line.label + ': ' + money(line.markedCost) + ' including outside-services markup, +' + line.extraLeadDays + ' days</li>';
+        html += '<li>' + line.label + ': ' + money(line.cost) + ', +' + line.extraLeadDays + ' days</li>';
       });
       html += '</ul>';
       html += '<table class="break-table"><thead><tr><th>Qty</th><th>Each</th><th>Total</th></tr></thead><tbody>';
@@ -293,12 +281,18 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     els.sendReview.hidden = state.stepIndex !== STEPS.length - 1;
   }
 
+  function needsDrawing() {
+    return state.dimensionalReport || state.inspection100 || state.cmmReport || state.firstArticle;
+  }
+
   function validateStep() {
-    if (STEPS[state.stepIndex] === 'addons' && (state.inspectionReport || state.firstArticle)) {
-      if (!state.drawing) {
-        setError(els.drawingError, 'Attach a drawing PDF when requesting an inspection report or first article.');
-        return false;
-      }
+    if (STEPS[state.stepIndex] === 'finish' && state.anodize && !state.anodizeColor) {
+      setError(document.getElementById('finish-error'), 'Choose an anodize color.');
+      return false;
+    }
+    if (STEPS[state.stepIndex] === 'addons' && needsDrawing() && !state.drawing) {
+      setError(els.drawingError, 'Attach a drawing PDF for the dimensional report, 100% inspection, CMM report, or FAI.');
+      return false;
     }
     if (STEPS[state.stepIndex] === 'quantity') {
       var qty = parseInt(els.quantity.value, 10);
@@ -570,7 +564,6 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   function buildPayload(estimate) {
     var itarYes = state.itarCui === 'yes';
     var material = config.MATERIALS.filter(function (m) { return m.id === state.materialId; })[0];
-    var finish = config.FINISHES.filter(function (f) { return f.id === state.finishId; })[0];
     var files = [];
     if (!itarYes && state.file) {
       files.push({
@@ -618,11 +611,16 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       material: material ? material.label : '',
       materialId: state.materialId,
       tolerance: state.tolerance,
-      finish: finish ? finish.label : '',
-      finishId: state.finishId,
-      anodizeColor: state.finishId === 'anodize' ? state.anodizeColor : '',
-      inspectionReport: !!state.inspectionReport,
+      finish: finishLabel(),
+      beadBlast: !!state.beadBlast,
+      anodize: !!state.anodize,
+      anodizeColor: state.anodize ? state.anodizeColor : '',
+      finishSpecial: !!state.finishSpecial,
+      dimensionalReport: !!state.dimensionalReport,
+      inspection100: !!state.inspection100,
+      cmmReport: !!state.cmmReport,
       firstArticle: !!state.firstArticle,
+      certificateOfConformance: !!state.certificateOfConformance,
       quantity: state.quantity,
       leadTime: state.leadTime,
       itarCui: state.itarCui,
@@ -673,9 +671,14 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   async function submitDraft(event) {
     event.preventDefault();
     if (!validateContact()) return;
-    if ((state.inspectionReport || state.firstArticle) && !state.drawing) {
+    if (state.anodize && !state.anodizeColor) {
+      goToStep(2);
+      setError(document.getElementById('finish-error'), 'Choose an anodize color.');
+      return;
+    }
+    if (needsDrawing() && !state.drawing) {
       goToStep(3);
-      setError(els.drawingError, 'Attach a drawing PDF when requesting an inspection report or first article.');
+      setError(els.drawingError, 'Attach a drawing PDF for the dimensional report, 100% inspection, CMM report, or FAI.');
       return;
     }
     var estimate = updateEstimate();
@@ -725,9 +728,15 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       document.getElementById('wizard-form').reset();
       state.materialId = 'al-6061';
       state.tolerance = 'standard';
-      state.finishId = 'as-machined';
-      state.inspectionReport = false;
+      state.beadBlast = false;
+      state.anodize = false;
+      state.anodizeColor = '';
+      state.finishSpecial = false;
+      state.dimensionalReport = false;
+      state.inspection100 = false;
+      state.cmmReport = false;
       state.firstArticle = false;
+      state.certificateOfConformance = false;
       state.quantity = 1;
       state.leadTime = 'standard';
       state.process = 'milling';
@@ -747,15 +756,42 @@ import { OrbitControls } from './vendor/OrbitControls.js';
         updateEstimate();
       });
     });
-    document.getElementById('addon-inspection').addEventListener('change', function (e) {
-      state.inspectionReport = e.target.checked;
-      els.drawingField.hidden = !(state.inspectionReport || state.firstArticle);
+    function syncDrawingField() {
+      els.drawingField.hidden = !needsDrawing();
+    }
+    document.getElementById('finish-blast').addEventListener('change', function (e) {
+      state.beadBlast = e.target.checked;
       updateEstimate();
     });
-    document.getElementById('addon-fai').addEventListener('change', function (e) {
-      state.firstArticle = e.target.checked;
-      els.drawingField.hidden = !(state.inspectionReport || state.firstArticle);
+    document.getElementById('finish-anodize').addEventListener('change', function (e) {
+      state.anodize = e.target.checked;
+      els.anodizeField.hidden = !state.anodize;
+      if (!state.anodize) state.anodizeColor = '';
       updateEstimate();
+    });
+    document.querySelectorAll('input[name="anodizeColor"]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        state.anodizeColor = input.value;
+        hide(document.getElementById('finish-error'));
+        updateEstimate();
+      });
+    });
+    document.getElementById('finish-special').addEventListener('change', function (e) {
+      state.finishSpecial = e.target.checked;
+      updateEstimate();
+    });
+    [
+      ['addon-dimensional', 'dimensionalReport'],
+      ['addon-100', 'inspection100'],
+      ['addon-cmm', 'cmmReport'],
+      ['addon-fai', 'firstArticle'],
+      ['addon-coc', 'certificateOfConformance']
+    ].forEach(function (pair) {
+      document.getElementById(pair[0]).addEventListener('change', function (e) {
+        state[pair[1]] = e.target.checked;
+        syncDrawingField();
+        updateEstimate();
+      });
     });
     els.drawingFile.addEventListener('change', function () {
       var file = els.drawingFile.files && els.drawingFile.files[0];
@@ -789,9 +825,6 @@ import { OrbitControls } from './vendor/OrbitControls.js';
         state.leadTime = input.value;
         updateEstimate();
       });
-    });
-    els.anodizeColor.addEventListener('change', function () {
-      state.anodizeColor = els.anodizeColor.value;
     });
     document.querySelectorAll('input[name="itarCui"]').forEach(function (input) {
       input.addEventListener('change', function () {
