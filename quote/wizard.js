@@ -269,7 +269,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       html += '<p class="price-each">About ' + money(cur.perPart) + ' each · ' + money(cur.orderTotal) + ' for ' + estimate.quantity + '</p>';
       html += '<p class="lead-line">Ships about ' + estimate.leadTimeDays + ' business days after approval.</p>';
       if (estimate.mock) {
-        html += '<p class="lead-line">Local preview is using fake mock prices.</p>';
+        html += '<p class="lead-line">Preview is using fake mock prices. These are not shop prices.</p>';
       }
       if (estimate.cycleTimeMin) {
         html += '<p class="lead-line">Estimated cycle time: ' + Number(estimate.cycleTimeMin).toFixed(1) + ' min across ' + estimate.operationCount + ' operations.</p>';
@@ -359,10 +359,18 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     };
   }
 
+  function previewFallbackAllowed() {
+    var host = window.location.hostname;
+    return host !== 'gatecityprecision.com' && host !== 'www.gatecityprecision.com';
+  }
+
   function requestEstimate() {
     var seq = ++estimateSeq;
     var endpoint = pricingEndpoint();
     if (!endpoint) {
+      if (previewFallbackAllowed() && window.GCP_FAKE_PRICING) {
+        return Promise.resolve(renderEstimate(normalizePricingResponse(window.GCP_FAKE_PRICING.fakePrice(pricingRequestBody()))));
+      }
       return Promise.resolve(renderEstimate(fallbackEstimate()));
     }
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -432,7 +440,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     }
     if (STEPS[state.stepIndex] === 'quantity') {
       var qty = parseInt(els.quantity.value, 10);
-      if (!qty || qty < 1) {
+      if (!qty || qty < 1 || qty > 100000) {
         els.quantity.setAttribute('aria-invalid', 'true');
         return false;
       }
@@ -755,7 +763,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       phone: document.getElementById('contact-phone').value.trim(),
       notes: document.getElementById('contact-notes').value.trim(),
       page: window.location.href,
-      fileName: state.file ? state.file.name : '',
+      fileName: !itarYes && state.file ? state.file.name : '',
       parseFailed: state.parseFailed,
       bboxXIn: bbox[0] == null ? null : Number(bbox[0].toFixed(4)),
       bboxYIn: bbox[1] == null ? null : Number(bbox[1].toFixed(4)),
@@ -789,12 +797,13 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       quantity: state.quantity,
       leadTime: state.leadTime,
       itarCui: state.itarCui,
+      itar_cui: state.itarCui === 'yes',
       manualReviewReasons: estimate.reasons.slice(),
       estimateLowUsd: current ? current.perPartLow : null,
       estimateHighUsd: current ? current.perPartHigh : null,
       estimateEachUsd: current ? current.perPart : null,
       estimateOrderUsd: current ? current.orderTotal : null,
-      description: (state.file ? state.file.name : 'CAD file') + ' · milling',
+      description: (!itarYes && state.file ? state.file.name : 'CAD file') + ' · milling',
       delivery: state.leadTime === 'rush' ? 'Rush' : 'Standard lead time',
       deliveryDate: '',
       website: '',
@@ -947,7 +956,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     });
     els.quantity.addEventListener('input', function () {
       var qty = parseInt(els.quantity.value, 10);
-      if (qty >= 1) {
+      if (qty >= 1 && qty <= 100000) {
         state.quantity = qty;
         updateEstimate();
       }

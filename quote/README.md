@@ -4,10 +4,9 @@ This folder is a draft `/quote` page for Gate City Precision. It is not linked f
 
 - CAD parsing and the 3D preview run in the browser.
 - The browser sends part measurements and customer choices to `PRICING_ENDPOINT`. It does not contain shop rates, markups, or the pricing formula.
-- `PRICING_ENDPOINT` is empty in this draft. While it is empty, down, or slow, the page shows no instant price and asks the customer to send the part for review.
-- `quote/tests/mock-pricing-server.js` is a clearly fake local mock so preview and tests can run without the private pricing script.
+- `PRICING_ENDPOINT` is empty in this draft. On the preview and in local development, an empty endpoint shows a clearly labeled fake mock price for every finish and quality add-on. The live domain still shows no price until the private endpoint is set. If the private endpoint is set but down or slow, the page shows no instant price and asks the customer to send the part for review.
+- `quote/mock-pricing.js` and `quote/tests/mock-pricing-server.js` use the same clearly fake numbers. They are not shop prices.
 - The only process is CNC milling. Payload `process` is always `milling`.
-- Turning or lathe work goes through Request a Quote on the homepage.
 - If the roundness check flags a part, `looks_round` is true and the request goes to a hand quote.
 - Each B-rep face is classed as planar, 2.5D wall, or freeform from its triangle normals. A part counts as 3D surfacing only when freeform area is above 0.5 in² and above 3% of classified face area. Those detection thresholds live in `quote-settings.js`. Surfacing parts still get an instant estimate.
 - Finish choices are as-machined, bead blast, Type II anodize clear, and Type II anodize black.
@@ -23,11 +22,7 @@ node quote/tests/mock-pricing-server.js
 node quote/tests/pricing.test.js
 ```
 
-For a local preview with fake prices, open:
-
-`http://127.0.0.1:8080/quote/?pricing=http://127.0.0.1:8091/`
-
-The localhost query override is ignored on any other host.
+For a local preview, open `http://127.0.0.1:8080/quote/`. With `PRICING_ENDPOINT` empty, the page uses the fake mock prices. A localhost `?pricing=` override can still point at the mock server, and that override is ignored on any other host.
 
 ## Planned quote-sheet columns
 

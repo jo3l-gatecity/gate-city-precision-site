@@ -28,7 +28,7 @@
       { id: 'ss-304', label: '304 stainless', quoteOnly: false },
       { id: 'ss-174', label: '17-4 stainless', quoteOnly: false },
       { id: 'delrin', label: 'Delrin', quoteOnly: false },
-      { id: 'titanium', label: 'Titanium', quoteOnly: true }
+      { id: 'titanium', label: 'Titanium', quoteOnly: false }
     ],
     QUANTITY_BREAKS: [1, 5, 10, 25, 50],
 

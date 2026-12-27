@@ -132,8 +132,8 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' clock dimensions', /3\.300/.test(measures[0]) && /1\.000/.test(measures[0]), measures.join(' | '));
   record(tag + ' clock volume', /7\.31/.test(measures[1]), measures[1]);
   const processChoiceGone = await page.$('input[name="process"]') === null;
-  const turningNote = await page.$eval('.process-pick', (el) => el.textContent);
-  record(tag + ' process choice removed', processChoiceGone && /CNC milling/.test(turningNote) && /Request a Quote/.test(turningNote), turningNote.trim());
+  const processNote = await page.$eval('.process-pick', (el) => el.textContent);
+  record(tag + ' process choice removed', processChoiceGone && /CNC milling/.test(processNote) && !/Turning or lathe/.test(processNote) && !/Request a Quote/.test(processNote), processNote.trim());
   const priceText = await text(page, '#estimate-body');
   record(tag + ' clock estimate shown', /per part/.test(priceText) && /cycle time/.test(priceText), priceText.slice(0, 200));
   record(tag + ' clock is not flagged for 3D surfacing', !/3D surfaces detected/.test(priceText), priceText.slice(0, 180));
@@ -161,12 +161,7 @@ async function runViewport(browser, width, height, tag) {
   for (const id of materials) {
     await page.$eval('input[name="material"][value="' + id + '"]', (el) => el.click());
     const body = await text(page, '#estimate-body');
-    if (id === 'titanium') {
-      record(tag + ' titanium quote-only', /hand quote/i.test(body) && /Titanium/.test(body), body.slice(0, 140));
-      if (tag === 'desktop') await shot(page, 'desktop_manual_titanium.png');
-    } else {
-      record(tag + ' material ' + id + ' priced', /per part/.test(body) && !/hand quote/i.test(body), body.slice(0, 80));
-    }
+    record(tag + ' material ' + id + ' priced', /per part/.test(body) && !/hand quote/i.test(body), body.slice(0, 80));
   }
   await clickSel(page, 'input[name="material"][value="al-6061"]');
 
@@ -184,6 +179,8 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' finish choices are the four remaining options', finishChoices.join(',') === 'as-machined,bead-blast,anodize-clear,anodize-black', finishChoices.join(','));
   const removedFinish = await page.$('#finish-special, #finish-anodize, input[name="anodizeColor"][value="gold"]');
   record(tag + ' removed finish options are gone', !removedFinish);
+  const finishHelp = await page.$eval('[data-step="finish"]', (el) => el.textContent);
+  record(tag + ' other-finish line stays', /Need another finish\? Use Request a Quote\./.test(finishHelp), finishHelp.trim().slice(0, 160));
   await clickSel(page, 'input[name="finish"][value="bead-blast"]');
   body = await text(page, '#estimate-body');
   record(tag + ' bead blast priced', /per part/.test(body) && /Bead blast/.test(body), body.slice(0, 160));
@@ -236,6 +233,12 @@ async function runViewport(browser, width, height, tag) {
     record(tag + ' quantity ' + qty, body.indexOf('for ' + qty) !== -1, body.slice(0, 100));
   }
   await page.$eval('#quantity', (el) => {
+    el.value = '150';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  body = await text(page, '#estimate-body');
+  record(tag + ' quantity 150 gets an instant price', /per part/.test(body) && /for 150/.test(body) && !/hand quote/i.test(body), body.slice(0, 120));
+  await page.$eval('#quantity', (el) => {
     el.value = '1';
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
@@ -262,16 +265,13 @@ async function runViewport(browser, width, height, tag) {
   await clickSel(page, 'input[name="itarCui"][value="yes"]');
   body = await text(page, '#estimate-body');
   const itarBlock = await page.$eval('#itar-block', (el) => !el.hidden);
-  record(tag + ' ITAR yes blocks price', itarBlock && /hand quote/i.test(body) && /ITAR or CUI/.test(body), body.slice(0, 160));
-  if (tag === 'desktop') await shot(page, 'desktop_manual_itar.png');
-
-  await clickSel(page, 'input[name="itarCui"][value="no"]');
-  body = await text(page, '#estimate-body');
-  record(tag + ' ITAR no restores price', /per part/.test(body), body.slice(0, 80));
+  record(tag + ' ITAR yes still shows a price', itarBlock && /per part/.test(body) && !/hand quote/i.test(body), body.slice(0, 160));
+  if (tag === 'desktop') await shot(page, 'desktop_itar_price.png');
 
   await clickSel(page, '#send-review');
   await page.waitForSelector('#confirm-stage:not([hidden])');
   const payload = await text(page, '#payload-view');
+  record(tag + ' ITAR payload omits CAD and keeps the flag', /"itar_cui": true/.test(payload) && /"itarCui": "yes"/.test(payload) && /"files": \[\]/.test(payload) && /"fileName": ""/.test(payload) && !/clock_template/.test(payload), payload.slice(0, 180));
   record(tag + ' dry-run confirmation', /instant-quote-wizard-draft/.test(payload) && /"dryRun": true/.test(payload) && /"enableSubmit": false/.test(payload), payload.slice(0, 120));
   record(tag + ' payload has contact', /buyer@example.com/.test(payload) && /Test Buyer/.test(payload));
   record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin":/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload) && /"has_3d_surfacing":/.test(payload) && /"freeform_area_in2":/.test(payload) && /"planar_faces":/.test(payload), payload.slice(0, 200));
@@ -307,7 +307,15 @@ async function runViewport(browser, width, height, tag) {
   await upload(page, path.join(FIXTURES, 'clock_template.step'));
   await waitEstimate(page);
   const fallback = await text(page, '#estimate-body');
-  record(tag + ' unset pricing endpoint falls back with no price', /Send for review/.test(fallback) && !/\$[0-9]/.test(fallback), fallback.slice(0, 180));
+  record(tag + ' empty pricing endpoint shows labeled fake mock price', /per part/.test(fallback) && /fake mock prices/.test(fallback) && !/Send for review/.test(fallback), fallback.slice(0, 180));
+  await page.$eval('#next-step', (el) => el.click());
+  await page.$eval('#next-step', (el) => el.click());
+  for (const finish of ['bead-blast', 'anodize-clear', 'anodize-black']) {
+    await page.$eval('input[name="finish"][value="' + finish + '"]', (el) => el.click());
+    const finishBody = await text(page, '#estimate-body');
+    record(tag + ' preview ' + finish + ' shows fake price and finish line', /per part/.test(finishBody) && /fake mock prices/.test(finishBody) && /\$[0-9]/.test(finishBody) && !/hand quote/i.test(finishBody) && !/Send for review/.test(finishBody), finishBody.slice(0, 180));
+  }
+  if (tag === 'desktop') await shot(page, 'desktop_preview_finish_price.png');
 
   await page.close();
 }

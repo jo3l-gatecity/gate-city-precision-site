@@ -60,7 +60,7 @@
           <input id="cad-file" class="visually-hidden" type="file" accept=".step,.stp,.iges,.igs,application/step,model/iges">
         </div>
         <p class="trust-line">Estimate in seconds. Joel reviews every quote and replies within 1 business day. Your files stay confidential and are never shared.</p>
-        <p class="itar-note">Do not upload ITAR or CUI controlled files. Those parts are quoted manually by email or phone.</p>
+        <p class="itar-note">Do not upload ITAR or CUI controlled files. If a part is controlled, the draft leaves the CAD file out of the quote payload.</p>
         <p class="file-error" id="upload-error" role="alert" hidden></p>
         <p class="parse-status" id="parse-status" hidden></p>
       </section>
@@ -80,7 +80,6 @@
               <dl class="measure-list" id="measure-list"></dl>
               <div class="process-pick">
                 <p class="process-label">CNC milling</p>
-                <p class="help">Turning or lathe work goes through <a href="../index.html?quote=1">Request a Quote</a>.</p>
                 <p class="process-reason" id="process-reason"></p>
               </div>
             </div>
@@ -131,7 +130,7 @@
                 <h2 id="step-quantity-title">Quantity and lead time</h2>
                 <div class="field">
                   <label for="quantity">Quantity</label>
-                  <input id="quantity" name="quantity" type="number" min="1" step="1" value="1" inputmode="numeric">
+                  <input id="quantity" name="quantity" type="number" min="1" max="100000" step="1" value="1" inputmode="numeric">
                 </div>
                 <div class="qty-breaks" id="qty-breaks" role="group" aria-label="Quantity shortcuts"></div>
                 <fieldset class="lead-pick">
@@ -169,7 +168,7 @@
                   <label class="choice"><input type="radio" name="itarCui" value="yes"> Yes</label>
                 </fieldset>
                 <div class="itar-block" id="itar-block" hidden>
-                  <p>ITAR and CUI parts are quoted manually through a secure process. This draft will not keep the CAD file, and it will not show an instant price. Email <a href="mailto:joel@gatecityprecision.com">joel@gatecityprecision.com</a> or call <a href="tel:+16033868842">603-386-8842</a>.</p>
+                  <p>This draft leaves the CAD file out of the quote payload for ITAR or CUI parts. The estimate uses the measured numbers only. Email <a href="mailto:joel@gatecityprecision.com">joel@gatecityprecision.com</a> or call <a href="tel:+16033868842">603-386-8842</a> if you need to send the controlled file another way.</p>
                 </div>
                 <p class="file-error" id="contact-error" role="alert" hidden></p>
               </section>
@@ -223,6 +222,7 @@
 
   <script src="vendor/occt-import-js.js"></script>
   <script src="quote-settings.js"></script>
+  <script src="mock-pricing.js"></script>
   <script src="cad.js"></script>
   <script type="module" src="wizard.js"></script>
 </body>

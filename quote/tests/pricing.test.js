@@ -100,7 +100,20 @@ function waitForServer() {
       quantity: 1,
       leadTime: 'standard'
     });
-    assert.strictEqual(titanium.json.manual, true);
+    assert.strictEqual(titanium.json.manual, false);
+    assert.ok(titanium.json.perPart > 0);
+
+    const bulk = await post({
+      measurements: { bboxIn: [2, 2, 1], volumeIn3: 3, surfaceAreaIn2: 10, faceCount: 6 },
+      process: 'milling',
+      materialId: 'al-6061',
+      tolerance: 'standard',
+      quantity: 150,
+      leadTime: 'standard',
+      itarCui: 'yes'
+    });
+    assert.strictEqual(bulk.json.manual, false);
+    assert.ok(bulk.json.perPart > 0);
 
     const bad = await post({ process: 'milling' });
     assert.strictEqual(bad.json.ok, false);
