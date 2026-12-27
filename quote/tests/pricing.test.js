@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+'use strict';
+
+/* Public tests use the clearly fake mock only. Real shop prices are not in this repo. */
+
+const assert = require('assert');
+const http = require('http');
+const { spawn } = require('child_process');
+const path = require('path');
+const settings = require('../quote-settings.js');
+
+assert.strictEqual(settings.ENABLE_SUBMIT, false);
+assert.strictEqual(settings.PRICING_ENDPOINT, '');
+assert.ok(!JSON.stringify(settings).includes('105'));
+assert.ok(!Object.prototype.hasOwnProperty.call(settings, 'MACHINE_RATE_USD_PER_HOUR'));
+
+const PORT = 18091;
+const child = spawn(process.execPath, [path.join(__dirname, 'mock-pricing-server.js')], {
+  env: Object.assign({}, process.env, { MOCK_PRICING_PORT: String(PORT) }),
+  stdio: ['ignore', 'pipe', 'pipe']
+});
+
+function post(payload) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload);
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: PORT,
+      path: '/',
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain', 'Content-Length': Buffer.byteLength(body) }
+    }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        try { resolve({ status: res.statusCode, json: JSON.parse(data) }); }
+        catch (err) { reject(err); }
+      });
+    });
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+function waitForServer() {
+  return new Promise((resolve, reject) => {
+    const started = Date.now();
+    (function poll() {
+      http.get({ hostname: '127.0.0.1', port: PORT, path: '/' }, (res) => {
+        res.resume();
+        resolve();
+      }).on('error', () => {
+        if (Date.now() - started > 4000) reject(new Error('fake mock did not start'));
+        else setTimeout(poll, 50);
+      });
+    })();
+  });
+}
+
+(async () => {
+  try {
+    await waitForServer();
+    const priced = await post({
+      measurements: { bboxIn: [2, 2, 1], volumeIn3: 3, surfaceAreaIn2: 10, faceCount: 6 },
+      process: 'milling',
+      materialId: 'al-6061',
+      tolerance: 'standard',
+      quantity: 1,
+      leadTime: 'standard',
+      itarCui: 'no'
+    });
+    assert.strictEqual(priced.json.ok, true);
+    assert.strictEqual(priced.json.mock, true);
+    assert.strictEqual(priced.json.manual, false);
+    assert.ok(priced.json.perPart > 0);
+    assert.ok(priced.json.breaks.length === 5);
+    const leaked = JSON.stringify(priced.json);
+    assert.ok(!/MACHINE_RATE|pricePerCubicInch|cutEfficiency|MATERIAL_MARKUP/.test(leaked));
+
+    const titanium = await post({
+      measurements: { bboxIn: [2, 2, 1], volumeIn3: 3, surfaceAreaIn2: 10, faceCount: 6 },
+      process: 'milling',
+      materialId: 'titanium',
+      tolerance: 'standard',
+      quantity: 1,
+      leadTime: 'standard'
+    });
+    assert.strictEqual(titanium.json.manual, true);
+
+    const bad = await post({ process: 'milling' });
+    assert.strictEqual(bad.json.ok, false);
+    console.log('public mock pricing tests passed');
+  } finally {
+    child.kill();
+  }
+})().catch((err) => {
+  child.kill();
+  console.error(err);
+  process.exit(1);
+});
