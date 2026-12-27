@@ -61,7 +61,28 @@ function report(name, m) {
   assert.strictEqual(sculpted.has_3d_surfacing, true);
   assert.ok(sculpted.freeform_area_in2 > settings.SURFACING_MIN_AREA_IN2);
   assert.ok(sculpted.freeform_area_pct > settings.SURFACING_MIN_AREA_PCT);
+  async function bodies(file) {
+    const occt = await occtimportjs({ locateFile: (name) => path.join(__dirname, '../vendor', name) });
+    const buf = fs.readFileSync(path.join(FIXTURES, file));
+    const result = occt.ReadStepFile(new Uint8Array(buf), { linearUnit: 'inch', linearDeflectionType: 'absolute_value', linearDeflection: 0.0005, angularDeflection: 0.3 });
+    return { result, bodies: cad.findSolidBodies(result.meshes) };
+  }
+  const plain = await bodies('milled_block.step');
+  assert.strictEqual(plain.bodies.solidCount, 1);
+  const withSurface = await bodies('solid_plus_surface.step');
+  assert.strictEqual(withSurface.result.meshes.length, 2);
+  assert.strictEqual(withSurface.bodies.solidCount, 1);
+  assert.strictEqual(withSurface.bodies.ignoredSurfaceBodies, 1);
+  const solidOnly = cad.measureMeshes(withSurface.bodies.solids);
+  const plainM = cad.measureMeshes(plain.bodies.solids);
+  assert.deepStrictEqual(solidOnly.bboxIn, plainM.bboxIn);
+  assert.ok(Math.abs(solidOnly.volumeIn3 - plainM.volumeIn3) < 1e-6);
+  const two = await bodies('two_solids.step');
+  assert.strictEqual(two.bodies.solidCount, 2);
+  const dome = await bodies('sculpted_dome.step');
+  assert.strictEqual(dome.bodies.solidCount, 1);
   console.log('cad surfacing tests passed');
+  console.log('cad solid body tests passed');
 })().catch((err) => {
   console.error(err);
   process.exit(1);

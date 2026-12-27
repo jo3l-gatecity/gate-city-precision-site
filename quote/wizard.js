@@ -35,6 +35,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     file: null,
     drawing: null,
     parseFailed: false,
+    multiBody: false,
     parseError: '',
     measurements: null,
     process: 'milling',
@@ -121,6 +122,12 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     document.title = 'Instant estimate draft | Gate City Precision';
     var robots = document.getElementById('robots-meta');
     if (robots) robots.setAttribute('content', 'noindex, nofollow');
+  }
+
+  var MULTI_BODY_MESSAGE = 'This file has more than one solid body. Please upload one part per file.';
+
+  function renderMultiBody() {
+    return renderEstimate({ multiBody: true, calculating: false, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
   }
 
   function customerReviewMessages(estimate) {
@@ -254,6 +261,13 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   function renderMeasures() {
     els.measureList.innerHTML = '';
+    if (state.multiBody) {
+      var multiRow = document.createElement('div');
+      multiRow.innerHTML = '<dt>CAD</dt><dd>' + MULTI_BODY_MESSAGE + '</dd>';
+      els.measureList.appendChild(multiRow);
+      els.processReason.textContent = MULTI_BODY_MESSAGE;
+      return;
+    }
     if (state.parseFailed || !state.measurements) {
       var fail = document.createElement('div');
       fail.innerHTML = '<dt>CAD</dt><dd>File did not open</dd>';
@@ -337,6 +351,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (estimate.calculating) {
       html += '<div class="calculating" role="status"><span class="spinner" aria-hidden="true"></span> Calculating your price…</div>';
       if (lastPricedHtml) html += '<div class="stale-price" aria-hidden="true">' + lastPricedHtml + '</div>';
+    } else if (estimate.multiBody) {
+      html += '<div class="manual-box" id="multi-body-message"><strong>' + MULTI_BODY_MESSAGE + '</strong>';
+      html += '<p>Or send it to Joel with <a href="../index.html?quote=1">Request a Quote</a>.</p></div>';
     } else if (estimate.manual) {
       var messages = customerReviewMessages(estimate);
       html += '<div class="manual-box"><strong>' + (estimate.unavailable ? 'Price not available' : 'This part needs a hand quote') + '</strong><ul>';
@@ -473,6 +490,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   }
 
   function requestEstimate() {
+    if (state.multiBody) return Promise.resolve(renderMultiBody());
     var seq = ++estimateSeq;
     var payload = pricingRequestBody();
     var cacheKey = priceCacheKey(payload);
@@ -525,6 +543,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   }
 
   function updateEstimate() {
+    if (state.multiBody) return renderMultiBody();
     var payload = pricingRequestBody();
     var cached = priceCache[priceCacheKey(payload)];
     if (cached) {
@@ -771,9 +790,18 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (!result || !result.success || !result.meshes || !result.meshes.length) {
       throw new Error('The CAD file could not be opened.');
     }
-    if (result.meshes.length > 1) {
-      throw new Error('This file looks like more than one part. Upload one part per file.');
+    // Drop surface, sheet, and reference bodies, then count solid bodies.
+    var bodies = cad.findSolidBodies(result.meshes);
+    if (!bodies.solidCount) {
+      throw new Error('The CAD file could not be opened.');
     }
+    if (bodies.solidCount > 1) {
+      var multi = new Error(MULTI_BODY_MESSAGE);
+      multi.multiBody = true;
+      throw multi;
+    }
+    // Price and preview only the one solid body.
+    result.meshes = bodies.solids;
     return result;
   }
 
@@ -781,6 +809,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     state.file = null;
     state.drawing = null;
     state.parseFailed = false;
+    state.multiBody = false;
     state.measurements = null;
     state.itarCui = '';
     els.cadFile.value = '';
@@ -798,7 +827,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (!file) return;
     var kind = ext(file.name);
     if (config.ALLOWED_CAD_EXT.indexOf(kind) === -1) {
-      setError(els.uploadError, '"' + file.name + '" is not a STEP or IGES file. Upload a .step, .stp, .iges, or .igs file.');
+      setError(els.uploadError, 'Please export your part as a STEP (.step/.stp) file and upload that.');
       return;
     }
     if (file.size > config.MAX_CAD_BYTES) {
@@ -832,6 +861,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       var measurements = cad.measureMeshes(result.meshes);
       var suggestion = cad.roundPartCheck(measurements);
       state.parseFailed = false;
+      state.multiBody = false;
       state.parseError = '';
       state.measurements = measurements;
       state.looksRound = !!suggestion.isRound;
@@ -850,7 +880,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       requestEstimate();
       hide(els.parseStatus);
     } catch (err) {
-      state.parseFailed = true;
+      state.multiBody = !!(err && err.multiBody);
+      state.parseFailed = !state.multiBody;
       state.parseError = err && err.message ? err.message : 'The CAD file could not be opened.';
       state.measurements = null;
       state.looksRound = false;
@@ -862,6 +893,12 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       els.wizardStage.hidden = false;
       goToStep(0);
       updateEstimate();
+      if (state.multiBody) {
+        renderMeasures();
+        els.processReason.textContent = MULTI_BODY_MESSAGE;
+        hide(els.parseStatus);
+        return;
+      }
       els.parseStatus.hidden = false;
       els.parseStatus.textContent = state.parseError + ' You can still send the file for a hand quote.';
     }
