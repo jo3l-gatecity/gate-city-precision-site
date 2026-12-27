@@ -197,10 +197,16 @@
         <pre class="estimate-summary" id="estimate-summary" tabindex="0"></pre>
         <div class="confirm-actions">
           <button type="button" class="button button-quiet" id="copy-estimate">Copy estimate</button>
-          <a class="button" id="send-to-joel" href="../index.html?quote=1">Send to Joel with Request a Quote</a>
+          <button type="button" class="button" id="request-quote">Request this quote</button>
+          <a class="button button-quiet" id="send-to-joel" href="../index.html?quote=1">Send to Joel with Request a Quote</a>
         </div>
         <p class="copy-status" id="copy-status" hidden></p>
+        <p class="file-error" id="submit-error" role="alert" hidden></p>
         <p id="handoff-note">Attach your CAD file and paste your estimate so Joel can confirm the price within 1 business day.</p>
+        <div id="sent-confirm" hidden>
+          <h2>Sent to Joel</h2>
+          <p>Sent to Joel — he'll confirm within 1 business day.</p>
+        </div>
         <dl class="confirm-summary" id="confirm-summary" hidden></dl>
         <pre class="payload-view" id="payload-view" tabindex="0" hidden></pre>
         <p class="apps-script-note" id="apps-script-note" hidden></p>

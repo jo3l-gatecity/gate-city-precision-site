@@ -279,6 +279,20 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     return host === 'localhost' || host === '127.0.0.1' || host === 'apps.grok.bot' || /\.apps\.grok\.bot$/.test(host);
   }
 
+  function quoteEndpoint() {
+    var endpoint = config.QUOTE_ENDPOINT || '';
+    var host = window.location.hostname;
+    if ((host === 'localhost' || host === '127.0.0.1') && window.location.search) {
+      var params = new URLSearchParams(window.location.search);
+      if (params.get('quote')) endpoint = params.get('quote');
+    }
+    return endpoint;
+  }
+
+  function isTestSubmit() {
+    return new URLSearchParams(window.location.search).get('test') === '1';
+  }
+
   function pricingEndpoint() {
     var endpoint = config.PRICING_ENDPOINT || '';
     var host = window.location.hostname;
@@ -923,7 +937,6 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   function estimateSummaryText(estimate) {
     var lines = [
       'Gate City Precision estimate',
-      'This estimate has not been sent to Joel yet.',
       'Part file: ' + (state.file ? state.file.name : 'Not attached'),
       'Material: ' + ((config.MATERIALS.filter(function (m) { return m.id === state.materialId; })[0] || {}).label || state.materialId),
       'Quantity: ' + state.quantity,
@@ -934,6 +947,15 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       lines.push('Estimated price: ' + money(estimate.current.perPartLow) + ' to ' + money(estimate.current.perPartHigh) + ' per part');
       lines.push('About ' + money(estimate.current.perPart) + ' each, ' + money(estimate.current.orderTotal) + ' for ' + state.quantity);
       lines.push('Lead time: ships about ' + estimate.leadTimeDays + ' business days after approval');
+      (estimate.current.finishLines || []).forEach(function (line) {
+        lines.push(line.label + ': ' + money(line.cost) + ', +' + line.extraLeadDays + ' days');
+      });
+      (estimate.current.addonLines || []).forEach(function (line) {
+        lines.push(line.label + ': ' + money(line.cost) + ', +' + line.extraLeadDays + ' days');
+      });
+      (estimate.breaks || []).forEach(function (row) {
+        lines.push('Qty ' + row.quantity + ': ' + money(row.perPart) + ' each, ' + money(row.orderTotal) + ' total');
+      });
     } else {
       lines.push('Estimated price: needs a hand quote');
       customerReviewMessages(estimate || lastEstimate).forEach(function (text) {
@@ -957,6 +979,11 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     els.confirmStage.hidden = false;
     document.getElementById('estimate-summary').textContent = summary;
     document.getElementById('copy-status').hidden = true;
+    document.getElementById('submit-error').hidden = true;
+    document.getElementById('sent-confirm').hidden = true;
+    document.getElementById('request-quote').hidden = config.ENABLE_SUBMIT !== true;
+    document.getElementById('request-quote').disabled = false;
+    document.getElementById('request-quote').textContent = 'Request this quote';
     document.getElementById('handoff-note').textContent = state.itarCui === 'yes'
       ? 'Do not upload the controlled CAD file. Paste your estimate, and email or call Joel if he needs the file.'
       : 'Attach your CAD file and paste your estimate so Joel can confirm the price within 1 business day.';
@@ -1001,9 +1028,139 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     }
     var estimate = await waitForEstimate();
     var payload = buildPayload(estimate);
-
-    // Hard stop: never post to the existing quote-form Apps Script.
     showConfirmation(payload, estimate);
+  }
+
+  function readFileBase64(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var result = String(reader.result || '');
+        var comma = result.indexOf(',');
+        resolve(comma === -1 ? result : result.slice(comma + 1));
+      };
+      reader.onerror = function () { reject(new Error('The file could not be read.')); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function showSubmitError(message) {
+    var error = document.getElementById('submit-error');
+    error.hidden = false;
+    error.textContent = message;
+    document.getElementById('send-to-joel').className = 'button';
+    document.getElementById('request-quote').disabled = false;
+    document.getElementById('request-quote').textContent = 'Request this quote';
+  }
+
+  async function buildSubmitPayload(estimate) {
+    var itarYes = state.itarCui === 'yes';
+    var files = [];
+    var total = 0;
+    if (!itarYes && state.file) {
+      total += state.file.size;
+      files.push({
+        name: state.file.name,
+        mimeType: state.file.type || 'application/octet-stream',
+        sizeBytes: state.file.size,
+        role: 'cad',
+        data: await readFileBase64(state.file)
+      });
+    }
+    if (!itarYes && state.drawing) {
+      total += state.drawing.size;
+      files.push({
+        name: state.drawing.name,
+        mimeType: state.drawing.type || 'application/pdf',
+        sizeBytes: state.drawing.size,
+        role: 'drawing',
+        data: await readFileBase64(state.drawing)
+      });
+    }
+    if (total > (config.MAX_SUBMIT_BYTES || 15 * 1024 * 1024)) {
+      throw new Error('The files are over the 15 MB upload limit. Use Request a Quote and attach a smaller file, or email Joel.');
+    }
+    var material = config.MATERIALS.filter(function (m) { return m.id === state.materialId; })[0];
+    var summary = document.getElementById('estimate-summary').textContent;
+    var current = estimate && estimate.current;
+    return {
+      source: 'instant-quote-wizard',
+      test: isTestSubmit(),
+      name: document.getElementById('contact-name').value.trim(),
+      company: document.getElementById('contact-company').value.trim(),
+      email: document.getElementById('contact-email').value.trim(),
+      phone: document.getElementById('contact-phone').value.trim(),
+      notes: document.getElementById('contact-notes').value.trim(),
+      page: window.location.href,
+      website: '',
+      fileName: !itarYes && state.file ? state.file.name : '',
+      material: material ? material.label : '',
+      quantity: state.quantity,
+      finish: finishLabel(),
+      addons: addonSummary(),
+      tolerance: state.tolerance,
+      leadTime: state.leadTime,
+      delivery: state.leadTime === 'rush' ? 'Rush' : 'Standard lead time',
+      itarCui: state.itarCui,
+      itar_cui: itarYes,
+      manualReviewReasons: estimate && estimate.reasons ? estimate.reasons.slice() : [],
+      estimateSummary: summary,
+      estimateLowUsd: current ? current.perPartLow : null,
+      estimateHighUsd: current ? current.perPartHigh : null,
+      estimateEachUsd: current ? current.perPart : null,
+      estimateOrderUsd: current ? current.orderTotal : null,
+      leadTimeDays: estimate ? estimate.leadTimeDays : null,
+      quantityBreaks: estimate && estimate.breaks ? estimate.breaks : [],
+      finishLines: current ? current.finishLines || [] : [],
+      addonLines: current ? current.addonLines || [] : [],
+      bboxXIn: state.measurements ? Number(state.measurements.bboxIn[0].toFixed(4)) : null,
+      bboxYIn: state.measurements ? Number(state.measurements.bboxIn[1].toFixed(4)) : null,
+      bboxZIn: state.measurements ? Number(state.measurements.bboxIn[2].toFixed(4)) : null,
+      volumeIn3: state.measurements ? Number(state.measurements.volumeIn3.toFixed(4)) : null,
+      files: files
+    };
+  }
+
+  async function requestThisQuote() {
+    if (config.ENABLE_SUBMIT !== true) return;
+    var button = document.getElementById('request-quote');
+    button.disabled = true;
+    button.textContent = 'Sending…';
+    document.getElementById('submit-error').hidden = true;
+    try {
+      var estimate = lastEstimate;
+      var payload = await buildSubmitPayload(estimate);
+      var endpoint = quoteEndpoint();
+      if (!endpoint) throw new Error('The quote request could not be sent.');
+      var controller = typeof AbortController === 'function' ? new AbortController() : null;
+      var timer = setTimeout(function () {
+        if (controller) controller.abort();
+      }, config.SUBMIT_TIMEOUT_MS || 90000);
+      var response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+        signal: controller ? controller.signal : undefined
+      });
+      clearTimeout(timer);
+      var data = await response.json();
+      if (!response.ok || !data || data.ok !== true) {
+        throw new Error((data && data.error) || 'The quote request could not be sent.');
+      }
+      document.getElementById('confirm-lead').hidden = true;
+      document.getElementById('estimate-summary').hidden = true;
+      document.getElementById('copy-estimate').hidden = true;
+      document.getElementById('request-quote').hidden = true;
+      document.getElementById('handoff-note').hidden = true;
+      document.getElementById('send-to-joel').hidden = true;
+      document.getElementById('sent-confirm').hidden = false;
+      document.getElementById('confirm-heading').textContent = 'Sent to Joel';
+    } catch (err) {
+      var timedOut = err && err.name === 'AbortError';
+      showSubmitError(timedOut
+        ? 'The request timed out and was not confirmed. Use Send to Joel with Request a Quote, or try again.'
+        : ((err && err.message) || 'The quote request could not be sent.') + ' Use Send to Joel with Request a Quote.');
+    }
   }
 
   function bind() {
@@ -1122,6 +1279,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     });
     document.getElementById('wizard-form').addEventListener('submit', submitDraft);
     document.getElementById('copy-estimate').addEventListener('click', copyEstimate);
+    document.getElementById('request-quote').addEventListener('click', requestThisQuote);
     document.getElementById('send-to-joel').addEventListener('click', function () {
       var summary = document.getElementById('estimate-summary').textContent;
       try {
