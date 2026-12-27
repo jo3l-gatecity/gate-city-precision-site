@@ -448,7 +448,9 @@
       }
       // Inconclusive when samples disagree and no side clearly reaches the feature,
       // and the samples are not clearly blocked from every side (a clear undercut).
-      var mixed = !used || (bestShare > 0.15 && bestShare < 0.85);
+      // Inconclusive only when no side clearly reaches the feature (best share under 0.5).
+      // A feature that one or more sides do reach is assigned, even if some samples are blocked.
+      var mixed = !used || (bestShare > 0.15 && bestShare < 0.5);
       features.push({ face: fi, area: face.area, reach: reach, mixed: mixed, g: g });
       debugFaces.push({ face: fi, role: 'feature', reach: reach.map(function (x) { return SIDE_NAMES[x]; }), mixed: mixed, width: Number(g.width.toFixed(4)) });
     });
@@ -493,7 +495,9 @@
     if (offAxisShare > cfg.offAxisShareMax) uncertainReasons.push('off_axis_faces');
 
     var elapsed = Date.now() - started;
-    if (elapsed > cfg.budgetMs) uncertainReasons.push('time_budget');
+    // Running past the time budget does not change the result, so it is reported
+    // in debug only and does not add the uncertainty setup.
+    var overBudget = elapsed > cfg.budgetMs;
     var uncertain = uncertainReasons.length > 0;
     var sideCount = uncertain ? Math.min(6, detected + 1) : detected;
     var sides = [];
@@ -510,6 +514,7 @@
         features: features.length,
         uncertainReasons: uncertainReasons.filter(function (x, i, arr) { return arr.indexOf(x) === i; }),
         elapsedMs: elapsed,
+        overTimeBudget: overBudget,
         offAxisPlanarShare: Number(offAxisShare.toFixed(3)),
         triangles: model.tris.length,
         faces: debugFaces
