@@ -68,7 +68,7 @@
     return { kind: 'freeform', area: area };
   }
 
-  function classifyMeshes(meshes, settings) {
+  function classifyMeshes(meshes, settings, cosmetic) {
     var planarArea = 0;
     var wallArea = 0;
     var freeformArea = 0;
@@ -79,7 +79,10 @@
       var pos = mesh.attributes.position.array;
       var idx = mesh.index.array;
       var freeformRanges = [];
-      (mesh.brep_faces || []).forEach(function (face) {
+      var skipFaces = cosmetic ? cosmetic.get(mesh) : null;
+      (mesh.brep_faces || []).forEach(function (face, faceIndex) {
+        // Cosmetic faces (edge breaks, thread faces, slivers) do not drive 3D surfacing.
+        if (skipFaces && skipFaces.has(faceIndex)) return;
         var classified = classifyFace(pos, idx, face, settings);
         if (classified.kind === 'planar') {
           planarArea += classified.area;
@@ -110,6 +113,219 @@
     };
   }
 
+
+  // ---------------------------------------------------------------- cosmetic face filter
+  // Programming time is charged per CAD face. Cosmetic faces are left out of that count:
+  // small chamfers, tiny edge-break fillets and rounds, the small blend patches where
+  // edge breaks meet, modeled-thread faces, and zero-area sliver faces.
+  // Detection only. No prices or rates here.
+
+  function faceFilterSettings() {
+    var s = (typeof GCP_QUOTE_SETTINGS !== 'undefined' && GCP_QUOTE_SETTINGS) || {};
+    if (typeof module === 'object' && module.exports) {
+      try { s = require('./quote-settings.js'); } catch (err) { s = s || {}; }
+    }
+    function v(key, fallback) { return s[key] != null ? s[key] : fallback; }
+    return {
+      // Largest edge break (chamfer leg or fillet radius) treated as cosmetic.
+      edgeBreakMaxIn: v('FACE_FILTER_EDGE_BREAK_MAX_IN', 0.06),
+      // A planar face is off-axis when its normal is more than this many degrees from every axis.
+      offAxisMinDeg: v('FACE_FILTER_OFF_AXIS_MIN_DEG', 15),
+      // Zero-area sliver faces at or below this area are ignored.
+      sliverAreaIn2: v('FACE_FILTER_SLIVER_AREA_IN2', 0.0005),
+      planarDot: 0.99
+    };
+  }
+
+  function vSub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function vDot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function vCross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function vNorm(a) { var l = Math.hypot(a[0], a[1], a[2]); return l > 1e-12 ? [a[0] / l, a[1] / l, a[2] / l] : null; }
+  function vertexKey(p) { return Math.round(p[0] * 1e5) + ',' + Math.round(p[1] * 1e5) + ',' + Math.round(p[2] * 1e5); }
+
+  function buildFilterFaces(meshes) {
+    var faces = [];
+    var edgeOwners = new Map();
+    meshes.forEach(function (mesh, meshIndex) {
+      var pos = mesh.attributes.position.array;
+      var idx = mesh.index.array;
+      (mesh.brep_faces || []).forEach(function (bf) {
+        var f = { id: faces.length, meshIndex: meshIndex, first: bf.first, last: bf.last, tris: [], area: 0, wsum: [0, 0, 0], edges: new Map() };
+        for (var t = bf.first; t <= bf.last; t++) {
+          var P = [];
+          for (var k = 0; k < 3; k++) {
+            var i = idx[t * 3 + k] * 3;
+            P.push([pos[i], pos[i + 1], pos[i + 2]]);
+          }
+          var n = vCross(vSub(P[1], P[0]), vSub(P[2], P[0]));
+          var len = Math.hypot(n[0], n[1], n[2]);
+          var tri = { P: P, n: len > 1e-12 ? [n[0] / len, n[1] / len, n[2] / len] : null, area: len / 2 };
+          f.tris.push(tri);
+          f.area += tri.area;
+          if (tri.n) for (var c = 0; c < 3; c++) f.wsum[c] += tri.n[c] * tri.area;
+          for (var e = 0; e < 3; e++) {
+            var ka = vertexKey(P[e]);
+            var kb = vertexKey(P[(e + 1) % 3]);
+            var ek = ka < kb ? ka + '|' + kb : kb + '|' + ka;
+            var fe = f.edges.get(ek);
+            if (fe) fe.count++;
+            else f.edges.set(ek, { count: 1, len: Math.hypot.apply(null, vSub(P[e], P[(e + 1) % 3])), a: ka, b: kb });
+            if (!edgeOwners.has(ek)) edgeOwners.set(ek, []);
+            var owners = edgeOwners.get(ek);
+            if (owners.indexOf(f.id) === -1) owners.push(f.id);
+          }
+        }
+        faces.push(f);
+      });
+    });
+    var adj = faces.map(function () { return []; });
+    edgeOwners.forEach(function (ids) {
+      for (var a = 0; a < ids.length; a++) {
+        for (var b = 0; b < ids.length; b++) {
+          if (a !== b && adj[ids[a]].indexOf(ids[b]) === -1) adj[ids[a]].push(ids[b]);
+        }
+      }
+    });
+    faces.forEach(function (f) {
+      var ns = f.tris.filter(function (t) { return t.n; }).map(function (t) { return t.n; });
+      f.avg = vNorm(f.wsum) || [0, 0, 1];
+      f.planar = ns.length > 0 && ns.every(function (n) { return vDot(n, ns[0]) >= 0.99; });
+      // Largest angle between any two sampled triangle normals.
+      var spread = 0;
+      var step = Math.max(1, Math.floor(ns.length / 48));
+      for (var i = 0; i < ns.length; i += step) {
+        for (var j = i + step; j < ns.length; j += step) {
+          var ang = Math.acos(Math.max(-1, Math.min(1, vDot(ns[i], ns[j])))) * 180 / Math.PI;
+          if (ang > spread) spread = ang;
+        }
+      }
+      f.spread = spread;
+      f.axisOff = Math.acos(Math.min(1, Math.max(Math.abs(f.avg[0]), Math.abs(f.avg[1]), Math.abs(f.avg[2])))) * 180 / Math.PI;
+      // Boundary = edges used by one triangle of this face. Strip width = 2 * area / boundary length.
+      var boundary = [];
+      f.edges.forEach(function (e) { if (e.count === 1) boundary.push(e); });
+      var perim = boundary.reduce(function (sum, e) { return sum + e.len; }, 0);
+      f.stripWidth = perim > 0 ? 2 * f.area / perim : 0;
+      var parent = new Map();
+      function find(x) {
+        while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); }
+        return x;
+      }
+      boundary.forEach(function (e) {
+        if (!parent.has(e.a)) parent.set(e.a, e.a);
+        if (!parent.has(e.b)) parent.set(e.b, e.b);
+        parent.set(find(e.a), find(e.b));
+      });
+      var loops = new Set();
+      boundary.forEach(function (e) { loops.add(find(e.a)); });
+      f.boundaryLoops = loops.size;
+      f.adj = adj[f.id];
+    });
+    return faces;
+  }
+
+  function classifyCosmeticFaces(meshes) {
+    var cfg = faceFilterSettings();
+    var faces = buildFilterFaces(meshes);
+    var maxBreak = cfg.edgeBreakMaxIn;
+    // 45-degree chamfer of leg c has face width c*sqrt(2); 5% allowance for tessellation.
+    var chamferWidthMax = maxBreak * Math.SQRT2 * 1.05;
+    // A 90-degree fillet of radius r has arc width r*pi/2.
+    var filletWidthMax = maxBreak * Math.PI / 2 * 1.05;
+    var role = faces.map(function () { return null; });
+
+    faces.forEach(function (f) {
+      if (f.area <= cfg.sliverAreaIn2) { role[f.id] = 'sliver'; return; }
+      if (f.planar) {
+        if (f.axisOff >= cfg.offAxisMinDeg && f.stripWidth <= chamferWidthMax) role[f.id] = 'chamfer';
+        return;
+      }
+      // Open curved strips (normal spread up to about 120 degrees): edge fillets, rounds,
+      // and conical chamfers around curved edges. Wrapped faces (hole and boss walls,
+      // counterbore walls) spread about 170-180 degrees and stay counted.
+      if (f.spread <= 120 && f.stripWidth <= filletWidthMax) role[f.id] = 'fillet';
+    });
+
+    // Blend patches where edge breaks meet: small faces whose every neighbor is cosmetic.
+    var patchAreaMax = Math.PI * maxBreak * maxBreak;
+    for (var pass = 0; pass < 3; pass++) {
+      var changed = false;
+      faces.forEach(function (f) {
+        if (role[f.id] || !f.adj.length || f.area > patchAreaMax) return;
+        var allCosmetic = f.adj.every(function (j) { return !!role[j]; });
+        if (allCosmetic) { role[f.id] = 'blend'; changed = true; }
+      });
+      if (!changed) break;
+    }
+
+    // Modeled threads. Thread faces touch each other (not through ordinary faces) and form
+    // a helical band around one axis: most of the cluster's area has normals tilted
+    // 15-60 degrees out of the plane perpendicular to that axis.
+    var cand = faces.filter(function (f) {
+      if (role[f.id] === 'sliver') return true;
+      if (f.planar) return false;
+      // Wrapped walls (hole, boss, counterbore) stay out unless they are tilted like a helix.
+      if (f.spread > 120 && f.axisOff < cfg.offAxisMinDeg) return false;
+      if (role[f.id]) return true;
+      // A helical thread flank is a long narrow strip.
+      return f.stripWidth <= 2 * maxBreak && f.boundaryLoops <= 1;
+    });
+    var candSet = new Set(cand.map(function (f) { return f.id; }));
+    var seen = new Set();
+    var threadClusters = [];
+    cand.forEach(function (start) {
+      if (seen.has(start.id)) return;
+      var stack = [start.id];
+      var cluster = [];
+      seen.add(start.id);
+      while (stack.length) {
+        var id = stack.pop();
+        cluster.push(id);
+        faces[id].adj.forEach(function (j) {
+          if (candSet.has(j) && !seen.has(j)) { seen.add(j); stack.push(j); }
+        });
+      }
+      if (cluster.length >= 4) threadClusters.push(cluster);
+    });
+    var threads = [];
+    threadClusters.forEach(function (cluster) {
+      var best = null;
+      for (var axis = 0; axis < 3; axis++) {
+        var total = 0;
+        var tilted = 0;
+        cluster.forEach(function (id) {
+          faces[id].tris.forEach(function (t) {
+            if (!t.n) return;
+            total += t.area;
+            var tilt = Math.asin(Math.min(1, Math.abs(t.n[axis]))) * 180 / Math.PI;
+            if (tilt >= 15 && tilt <= 60) tilted += t.area;
+          });
+        });
+        if (!best || tilted > best.tilted) best = { axis: axis, total: total, tilted: tilted };
+      }
+      if (!best || best.total <= 0 || best.tilted / best.total < 0.6) return;
+      // Helix evidence: sliver faces left by the thread, or a wrapped thread face whose
+      // normals tilt out of the axis plane. Plain chains of edge rounds are not threads.
+      var evidence = cluster.some(function (id) {
+        var f = faces[id];
+        return role[id] === 'sliver' || (!f.planar && f.spread > 140 && f.axisOff >= cfg.offAxisMinDeg);
+      });
+      if (!evidence) return;
+      cluster.forEach(function (id) { if (!role[id]) role[id] = 'thread'; });
+      threads.push({ faces: cluster.length, axis: best.axis });
+    });
+
+    var counts = { chamfer: 0, fillet: 0, blend: 0, thread: 0, sliver: 0 };
+    role.forEach(function (r) { if (r) counts[r]++; });
+    return { faces: faces, role: role, counts: counts, threads: threads };
+  }
+
+  function filteredFaceCount(raw, counts) {
+    if (!counts || raw < 1) return raw;
+    var removed = counts.chamfer + counts.fillet + counts.blend + counts.thread + counts.sliver;
+    return Math.max(1, raw - removed);
+  }
+
   function measureMeshes(meshes) {
     var min = [Infinity, Infinity, Infinity];
     var max = [-Infinity, -Infinity, -Infinity];
@@ -119,7 +335,32 @@
     var triangleCount = 0;
     var vertices = [];
     var settings = detectionSettings();
-    var surfacing = classifyMeshes(meshes, settings);
+    var rawFaceCount = 0;
+    meshes.forEach(function (mesh) {
+      rawFaceCount += (mesh.brep_faces && mesh.brep_faces.length) || 0;
+    });
+    var cosmetic = null;
+    var cosmeticByMesh = null;
+    var faceFilter = null;
+    try {
+      cosmetic = classifyCosmeticFaces(meshes);
+      cosmeticByMesh = new Map();
+      var cursor = 0;
+      meshes.forEach(function (mesh) {
+        var set = new Set();
+        (mesh.brep_faces || []).forEach(function (bf, i) {
+          if (cosmetic.role[cursor + i]) set.add(i);
+        });
+        cursor += (mesh.brep_faces || []).length;
+        cosmeticByMesh.set(mesh, set);
+      });
+      faceFilter = cosmetic.counts;
+    } catch (err) {
+      // If the filter fails, keep the raw count rather than under-count.
+      cosmetic = null;
+      cosmeticByMesh = null;
+    }
+    var surfacing = classifyMeshes(meshes, settings, cosmeticByMesh);
 
     meshes.forEach(function (mesh) {
       var pos = mesh.attributes.position.array;
@@ -168,7 +409,9 @@
       max: max,
       volumeIn3: Math.abs(volume),
       surfaceAreaIn2: area,
-      faceCount: faceCount,
+      faceCount: filteredFaceCount(faceCount, faceFilter),
+      rawFaceCount: faceCount,
+      cosmeticFaces: faceFilter,
       triangleCount: triangleCount,
       meshCount: meshes.length,
       vertices: vertices,
@@ -747,6 +990,7 @@
     measureMeshes: measureMeshes,
     detectMachinedSides: detectMachinedSides,
     findSolidBodies: findSolidBodies,
+    classifyCosmeticFaces: classifyCosmeticFaces,
     roundPartCheck: roundPartCheck,
     formatIn: formatIn
   };

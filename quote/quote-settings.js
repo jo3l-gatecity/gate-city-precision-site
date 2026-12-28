@@ -53,7 +53,16 @@
     // Longest sideways reach assumed for a tool, measured from the stock boundary on that side.
     MAX_REACH_IN: 2.0,
     // If more than this share of planar area is off every axis by more than 8 degrees, detection is uncertain.
-    SIDE_OFF_AXIS_SHARE_MAX: 0.30
+    SIDE_OFF_AXIS_SHARE_MAX: 0.30,
+
+    // Programming face-count filter only. Faces that are cosmetic edge breaks,
+    // modeled-thread faces, or zero-area slivers are left out of faceCount.
+    // Largest edge break (chamfer leg or fillet radius), in inches, treated as cosmetic.
+    FACE_FILTER_EDGE_BREAK_MAX_IN: 0.06,
+    // A planar face more than this many degrees off every axis can be a chamfer.
+    FACE_FILTER_OFF_AXIS_MIN_DEG: 15,
+    // Faces at or below this area are zero-area slivers.
+    FACE_FILTER_SLIVER_AREA_IN2: 0.0005
   };
 
   if (typeof module === 'object' && module.exports) {

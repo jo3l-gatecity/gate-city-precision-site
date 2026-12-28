@@ -427,6 +427,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
         surfaceAreaIn2: options.measurements.surfaceAreaIn2,
         faceCount: options.measurements.faceCount
       } : null,
+      rawFaceCount: options.measurements && options.measurements.rawFaceCount != null ? options.measurements.rawFaceCount : null,
       parseFailed: !!options.parseFailed,
       looksRound: !!options.looksRound,
       looks_round: !!options.looksRound,
@@ -946,6 +947,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       volumeIn3: state.measurements ? Number(state.measurements.volumeIn3.toFixed(4)) : null,
       surfaceAreaIn2: state.measurements ? Number(state.measurements.surfaceAreaIn2.toFixed(4)) : null,
       faceCount: state.measurements ? state.measurements.faceCount : null,
+      rawFaceCount: state.measurements && state.measurements.rawFaceCount != null ? state.measurements.rawFaceCount : null,
       has_3d_surfacing: !!(state.measurements && state.measurements.has_3d_surfacing),
       freeform_area_in2: state.measurements ? Number(state.measurements.freeform_area_in2.toFixed(4)) : null,
       freeform_area_pct: state.measurements ? Number(state.measurements.freeform_area_pct.toFixed(2)) : null,
