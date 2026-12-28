@@ -670,6 +670,9 @@
     };
   }
 
+  // Joel, Dec 28 2026: flat-stock round parts at or under 1:10 thickness-to-diameter are milled.
+  var FLAT_ROUND_MAX_LD = 0.10;
+
   function roundPartCheck(measurements) {
     var bbox = measurements.bboxIn;
     var axes = [
@@ -679,10 +682,18 @@
     ];
     axes.sort(function (a, b) { return a.pair - b.pair; });
     var candidate = axes[0];
+    // Thickness-to-diameter along the candidate axis. For a disc this is the
+    // plate thickness over its diameter; for a shaft or bushing it is the
+    // turned length over its diameter. Debug/test value only, never shown.
+    var lengthIn = bbox[candidate.axis];
+    var diameterIn = (bbox[candidate.u] + bbox[candidate.v]) / 2;
+    var aspectRatio = diameterIn > 0 ? lengthIn / diameterIn : 99;
+
     if (candidate.pair > 0.08) {
       return {
         isRound: false,
         suggestedProcess: 'mill',
+        aspectRatio: aspectRatio,
         reason: 'Quoted as CNC milling.'
       };
     }
@@ -708,11 +719,20 @@
       if (r > maxR) maxR = r;
     }
     var ratio = half > 0 ? maxR / half : 99;
-    var isRound = ratio <= 1.12;
+    var circular = ratio <= 1.12;
+    // Flat circular parts cut from flat stock (plates, discs, rings) with
+    // L/D <= 0.10 are milled and keep the instant estimate, unless the part
+    // carries a lathe-only tell: a conical/revolved freeform surface
+    // (has_3d_surfacing) or an undercut.
+    var sides = measurements.sides;
+    var latheTell = !!measurements.has_3d_surfacing || !!(sides && sides.hasUndercut);
+    var flatStockRound = circular && aspectRatio <= FLAT_ROUND_MAX_LD && !latheTell;
+    var isRound = circular && !flatStockRound;
     return {
       isRound: isRound,
       suggestedProcess: 'mill',
       radiusRatio: ratio,
+      aspectRatio: aspectRatio,
       reason: isRound
         ? 'This part looks round, so it needs a hand quote. Continue and send it to Joel with Request a Quote.'
         : 'Milling only keeps the instant estimate.'
