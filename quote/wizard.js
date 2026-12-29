@@ -462,6 +462,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var t = measurements && measurements.timing;
     if (!t || !Array.isArray(t.holes)) return null;
     function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
+    // Measurements only; the private pricing service decides whether the part is a plate.
     return {
       holes: t.holes.slice(0, 500).map(function (h) {
         return {
@@ -480,7 +481,6 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       nonHoleFaceCount: num(t.nonHoleFaceCount),
       plate: t.plate ? {
         thicknessAxis: t.plate.thicknessAxis || null,
-        thicknessIn: num(t.plate.thicknessIn),
         thicknessRatio: num(t.plate.thicknessRatio),
         stockFacesPlanar: !!t.plate.stockFacesPlanar,
         stockFaceAreaIn2: num(t.plate.stockFaceAreaIn2),
