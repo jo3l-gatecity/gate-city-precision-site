@@ -42,6 +42,9 @@ function check(name, fn) {
   const threadedBoss = await measure('threaded_boss_plate.step');
   const dome = await measure('sculpted_dome.step');
   const holes = await measure('turned_bushing.step');
+  const cylFloor = await measure('horizontal_cyl_floor.step');
+  const radiusBlock = await measure('fillet_radius_block.step');
+  const plainBlock = await measure('milled_block.step');
 
   for (const [name, m] of Object.entries({ plain, chamfered, chamfer006, largeChamfer, filleted, clock, threadedHole, threadedBoss, dome })) {
     console.log(name, JSON.stringify({ rawFaceCount: m.rawFaceCount, faceCount: m.faceCount, cosmeticFaces: m.cosmeticFaces, has_3d_surfacing: m.has_3d_surfacing }));
@@ -95,6 +98,20 @@ function check(name, fn) {
     for (const m of [plain, chamfered, filleted, clock, threadedHole, threadedBoss]) {
       assert.ok(m.faceCount >= 1 && m.faceCount <= m.rawFaceCount);
     }
+  });
+  check('a large horizontal cylindrical floor counts as 3D surfacing', () => {
+    assert.strictEqual(cylFloor.has_3d_surfacing, true);
+    assert.ok(cylFloor.freeform_area_in2 > 0.5, String(cylFloor.freeform_area_in2));
+    assert.ok(cylFloor.freeform_area_pct > 3, String(cylFloor.freeform_area_pct));
+  });
+  check('R0.07 and R0.10 fillets stay in the face count', () => {
+    assert.strictEqual(radiusBlock.rawFaceCount, 18);
+    assert.strictEqual(radiusBlock.cosmeticFaces.fillet, 4);
+    assert.strictEqual(radiusBlock.faceCount, 14);
+    assert.strictEqual(radiusBlock.has_3d_surfacing, false);
+  });
+  check('a plain block is not 3D surfacing', () => {
+    assert.strictEqual(plainBlock.has_3d_surfacing, false);
   });
   check('customer page does not show face counts', () => {
     const wizard = fs.readFileSync(path.join(__dirname, '../wizard.js'), 'utf8');

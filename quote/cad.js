@@ -63,12 +63,24 @@
           break;
         }
       }
-      if (wall) return { kind: 'wall', area: area };
+      if (wall) return { kind: 'wall', area: area, axis: axis };
     }
     return { kind: 'freeform', area: area };
   }
 
-  function classifyMeshes(meshes, settings, cosmetic) {
+  function setupAxesFromSides(sides) {
+    if (!sides || sides.detectionFailed || !sides.debug || !sides.debug.sides || !sides.debug.sides.length) return null;
+    var axes = {};
+    sides.debug.sides.forEach(function (name) {
+      var axis = String(name).replace(/[+-]/g, '');
+      if (axis === 'X') axes[0] = true;
+      if (axis === 'Y') axes[1] = true;
+      if (axis === 'Z') axes[2] = true;
+    });
+    return axes;
+  }
+
+  function classifyMeshes(meshes, settings, cosmetic, setupAxes) {
     var planarArea = 0;
     var wallArea = 0;
     var freeformArea = 0;
@@ -84,6 +96,12 @@
         // Cosmetic faces (edge breaks, thread faces, slivers) do not drive 3D surfacing.
         if (skipFaces && skipFaces.has(faceIndex)) return;
         var classified = classifyFace(pos, idx, face, settings);
+        // A curved face whose extrusion axis is not along a detected setup direction
+        // is a floor, ceiling, or broad curved surface, not a 2.5D wall.
+        // Only broad faces are reclassified. Narrow horizontal edge fillets stay walls.
+        if (classified.kind === 'wall' && setupAxes && !setupAxes[classified.axis] && classified.area > settings.minAreaIn2) {
+          classified = { kind: 'freeform', area: classified.area };
+        }
         if (classified.kind === 'planar') {
           planarArea += classified.area;
           planarFaces += 1;
@@ -133,7 +151,9 @@
       offAxisMinDeg: v('FACE_FILTER_OFF_AXIS_MIN_DEG', 15),
       // Zero-area sliver faces at or below this area are ignored.
       sliverAreaIn2: v('FACE_FILTER_SLIVER_AREA_IN2', 0.0005),
-      planarDot: 0.99
+      planarDot: 0.99,
+      // Fractional allowance on the fillet-radius limit for tessellation.
+      radiusTol: v('FACE_FILTER_RADIUS_TOL', 0.05)
     };
   }
 
@@ -224,6 +244,112 @@
     return faces;
   }
 
+
+  // Fit a cylinder to a curved face. Returns null when the face is not cylindrical
+  // (cones, spheres, and other curved patches), so those keep the strip-width rule.
+  function cylinderFit(face) {
+    var normals = [];
+    face.tris.forEach(function (t) { if (t.n) normals.push(t.n); });
+    if (normals.length < 3) return null;
+    var C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    normals.forEach(function (n) {
+      for (var i = 0; i < 3; i++) for (var j = 0; j < 3; j++) C[i][j] += n[i] * n[j];
+    });
+    var axis = smallestEigenvector(C);
+    if (!axis) return null;
+    var tmp = Math.abs(axis[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    var u = vNorm(vCross(axis, tmp));
+    if (!u) return null;
+    var v = vCross(axis, u);
+    var seen = {};
+    var pts = [];
+    face.tris.forEach(function (t) {
+      t.P.forEach(function (p) {
+        var key = vertexKey(p);
+        if (seen[key]) return;
+        seen[key] = true;
+        pts.push([vDot(p, u), vDot(p, v)]);
+      });
+    });
+    if (pts.length < 3) return null;
+    var fit = circleFit(pts);
+    if (!fit) return null;
+    // Cylindrical when every projected point lies on the circle within a small tolerance.
+    var tol = Math.max(0.0015, fit.radius * 0.02);
+    if (fit.err > tol) return null;
+    // Cylinder normals are perpendicular to the axis. Cone and sphere normals are not.
+    var maxDot = 0;
+    normals.forEach(function (n) {
+      maxDot = Math.max(maxDot, Math.abs(vDot(n, axis)));
+    });
+    if (maxDot > 0.02) return null;
+    return { radius: fit.radius, axis: axis, err: fit.err };
+  }
+
+  function smallestEigenvector(C) {
+    var a = C.map(function (row) { return row.slice(); });
+    var v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    for (var iter = 0; iter < 40; iter++) {
+      var p = 0, q = 1, max = Math.abs(a[0][1]);
+      if (Math.abs(a[0][2]) > max) { p = 0; q = 2; max = Math.abs(a[0][2]); }
+      if (Math.abs(a[1][2]) > max) { p = 1; q = 2; max = Math.abs(a[1][2]); }
+      if (max < 1e-16) break;
+      var app = a[p][p], aqq = a[q][q], apq = a[p][q];
+      var tau = (aqq - app) / (2 * apq);
+      var t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+      var c = 1 / Math.sqrt(1 + t * t), s = t * c;
+      var k, aik, aqk, akp, akq, vip, viq;
+      for (k = 0; k < 3; k++) {
+        aik = a[p][k]; aqk = a[q][k];
+        a[p][k] = c * aik - s * aqk;
+        a[q][k] = s * aik + c * aqk;
+      }
+      for (k = 0; k < 3; k++) {
+        akp = a[k][p]; akq = a[k][q];
+        a[k][p] = c * akp - s * akq;
+        a[k][q] = s * akp + c * akq;
+      }
+      for (k = 0; k < 3; k++) {
+        vip = v[k][p]; viq = v[k][q];
+        v[k][p] = c * vip - s * viq;
+        v[k][q] = s * vip + c * viq;
+      }
+    }
+    var ev = [a[0][0], a[1][1], a[2][2]];
+    var m = 0;
+    if (ev[1] < ev[m]) m = 1;
+    if (ev[2] < ev[m]) m = 2;
+    return vNorm([v[0][m], v[1][m], v[2][m]]);
+  }
+
+  function circleFit(pts) {
+    var sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sxz = 0, syz = 0, sz = 0, n = pts.length;
+    pts.forEach(function (pt) {
+      var x = pt[0], y = pt[1], z = x * x + y * y;
+      sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; sxz += x * z; syz += y * z; sz += z;
+    });
+    var A = [[sxx, sxy, sx], [sxy, syy, sy], [sx, sy, n]];
+    var b = [-sxz, -syz, -sz];
+    function det(M) {
+      return M[0][0] * (M[1][1] * M[2][2] - M[1][2] * M[2][1]) - M[0][1] * (M[1][0] * M[2][2] - M[1][2] * M[2][0]) + M[0][2] * (M[1][0] * M[2][1] - M[1][1] * M[2][0]);
+    }
+    var D = det(A);
+    if (Math.abs(D) < 1e-18) return null;
+    function replaced(col) {
+      return A.map(function (row, i) { return row.map(function (val, j) { return j === col ? b[i] : val; }); });
+    }
+    var d = det(replaced(0)) / D, e = det(replaced(1)) / D, f = det(replaced(2)) / D;
+    var cx = -d / 2, cy = -e / 2;
+    var r2 = cx * cx + cy * cy - f;
+    if (!(r2 > 0)) return null;
+    var radius = Math.sqrt(r2);
+    var err = 0;
+    pts.forEach(function (pt) {
+      err = Math.max(err, Math.abs(Math.hypot(pt[0] - cx, pt[1] - cy) - radius));
+    });
+    return { radius: radius, err: err };
+  }
+
   function classifyCosmeticFaces(meshes) {
     var cfg = faceFilterSettings();
     var faces = buildFilterFaces(meshes);
@@ -243,7 +369,13 @@
       // Open curved strips (normal spread up to about 120 degrees): edge fillets, rounds,
       // and conical chamfers around curved edges. Wrapped faces (hole and boss walls,
       // counterbore walls) spread about 170-180 degrees and stay counted.
-      if (f.spread <= 120 && f.stripWidth <= filletWidthMax) role[f.id] = 'fillet';
+      // A cylindrical fillet is cosmetic only when its fitted radius is at most the
+      // edge-break limit plus a small mesh allowance. Strip width alone is not enough:
+      // a shallow arc of a larger radius can still be a narrow strip.
+      if (f.spread <= 120 && f.stripWidth <= filletWidthMax) {
+        var cyl = cylinderFit(f);
+        if (!cyl || cyl.radius <= maxBreak * (1 + cfg.radiusTol)) role[f.id] = 'fillet';
+      }
     });
 
     // Blend patches where edge breaks meet: small faces whose every neighbor is cosmetic.
@@ -360,8 +492,13 @@
       cosmetic = null;
       cosmeticByMesh = null;
     }
-    var surfacing = classifyMeshes(meshes, settings, cosmeticByMesh);
-
+    var sides = null;
+    try {
+      sides = detectMachinedSides(meshes);
+    } catch (err) {
+      // Detection failed: pricing must send the part to review, never fall back to a low count.
+      sides = { detectionFailed: true };
+    }
     meshes.forEach(function (mesh) {
       var pos = mesh.attributes.position.array;
       var idx = mesh.index.array;
@@ -395,13 +532,13 @@
     });
 
     var bboxIn = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
-    var sides = null;
-    try {
-      sides = detectMachinedSides(meshes);
-    } catch (err) {
-      // Detection failed: pricing must send the part to review, never fall back to a low count.
-      sides = { detectionFailed: true };
-    }
+    // Turned round parts are hand quotes. Their outer cylinders are reached from a
+    // radial side, so the detected setup axis is not the cylinder axis. Keep the
+    // previous wall classification for those parts.
+    var setupAxes = setupAxesFromSides(sides);
+    var roundGuess = roundPartCheck({ bboxIn: bboxIn, vertices: vertices, sides: sides, has_3d_surfacing: false });
+    if (roundGuess.isRound) setupAxes = null;
+    var surfacing = classifyMeshes(meshes, settings, cosmeticByMesh, setupAxes);
     return {
       sides: sides,
       bboxIn: bboxIn,

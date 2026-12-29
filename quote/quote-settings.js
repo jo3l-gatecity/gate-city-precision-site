@@ -62,7 +62,9 @@
     // A planar face more than this many degrees off every axis can be a chamfer.
     FACE_FILTER_OFF_AXIS_MIN_DEG: 15,
     // Faces at or below this area are zero-area slivers.
-    FACE_FILTER_SLIVER_AREA_IN2: 0.0005
+    FACE_FILTER_SLIVER_AREA_IN2: 0.0005,
+    // Fractional allowance on the fillet-radius limit for tessellation. 0.06 * 1.05 = 0.063 in.
+    FACE_FILTER_RADIUS_TOL: 0.05
   };
 
   if (typeof module === 'object' && module.exports) {
