@@ -29,10 +29,12 @@ async function shot(page, name) {
 async function upload(page, filePath) {
   const input = await page.$('#cad-file');
   await input.uploadFile(filePath);
+  // One-page layout: wait until the file is loaded, needs a hand quote, is rejected, or shows an error.
   await page.waitForFunction(() => {
-    const wizard = document.getElementById('wizard-stage');
+    const stage = document.getElementById('wizard-stage');
     const err = document.getElementById('upload-error');
-    return (wizard && !wizard.hidden) || (err && !err.hidden);
+    const state = stage && stage.getAttribute('data-state');
+    return (err && !err.hidden) || state === 'loaded' || state === 'parse' || state === 'multi';
   }, { timeout: 30000 });
 }
 
@@ -40,6 +42,7 @@ async function waitEstimate(page) {
   await page.waitForFunction(() => {
     const wizard = document.getElementById('wizard-stage');
     if (!wizard || wizard.hidden) return true;
+    if (wizard.getAttribute('data-state') === 'processing') return false;
     const body = document.getElementById('estimate-body');
     return body && body.textContent && !/Calculating your price/.test(body.textContent) && !/Calculating estimate/.test(body.textContent);
   }, { timeout: 15000 });
@@ -85,7 +88,14 @@ async function singlePriceCheck(page, selector) {
 }
 
 async function clickNext(page) {
-  await page.$eval('#next-step', (el) => el.click());
+  // One-page layout has no Next button; every option section is already visible.
+}
+
+async function chooseMaterial(page, id) {
+  await page.$eval('#material-select', (el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }, id);
 }
 
 async function clickSel(page, selector) {
@@ -136,21 +146,21 @@ async function runViewport(browser, width, height, tag) {
   // Bad files
   await upload(page, path.join(FIXTURES, 'renamed_text.step'));
   let err = await text(page, '#upload-error');
-  record(tag + ' renamed txt rejected', /does not look like a STEP file/i.test(err), err);
+  record(tag + ' renamed txt rejected', /couldn.t open this CAD file/i.test(err), err);
 
   await reset(page);
   await upload(page, path.join(FIXTURES, 'photo.jpg'));
   err = await text(page, '#upload-error');
-  record(tag + ' jpg rejected', err === 'Please export your part as a STEP (.step/.stp) file and upload that.', err);
+  record(tag + ' jpg rejected', /file type isn.t supported/i.test(err), err);
 
   await reset(page);
   await upload(page, path.join(FIXTURES, 'renamed_photo.step'));
   err = await text(page, '#upload-error');
-  record(tag + ' renamed jpg rejected', /does not look like a STEP file/i.test(err), err);
+  record(tag + ' renamed jpg rejected', /couldn.t open this CAD file/i.test(err), err);
 
   await reset(page);
   await upload(page, path.join(FIXTURES, 'corrupt.step'));
-  const wizardVisible = await page.$eval('#wizard-stage', (el) => !el.hidden);
+  const wizardVisible = await page.$eval('#wizard-stage', (el) => el.getAttribute('data-state') === 'parse');
   const estimate = await text(page, '#estimate-body');
   record(tag + ' corrupt STEP manual quote', wizardVisible && /hand quote/i.test(estimate) && /could not be opened/i.test(estimate), estimate.slice(0, 180));
   if (tag === 'desktop') await shot(page, 'desktop_manual_corrupt.png');
@@ -177,7 +187,7 @@ async function runViewport(browser, width, height, tag) {
   const twoLeft = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
   const twoReason = await text(page, '#process-reason').catch(() => '');
   record(tag + ' two solids show multi-body message in both panels, no price',
-    twoEst.includes(MB) && twoLeft.join(' ').includes(MB) && !/per part/.test(twoEst) && !/could not be opened/i.test(twoEst + twoLeft.join(' ') + twoReason) && !/did not open/i.test(twoLeft.join(' ')),
+    twoEst.includes(MB) && (twoLeft.join(' ').includes(MB) || twoReason.includes(MB)) && !/per part/.test(twoEst) && !/could not be opened/i.test(twoEst + twoLeft.join(' ') + twoReason) && !/did not open/i.test(twoLeft.join(' ')),
     twoLeft.join(' | ') + ' :: ' + twoEst.slice(0, 160));
   if (tag === 'desktop') await shot(page, 'desktop_multibody_message.png');
 
@@ -188,7 +198,7 @@ async function runViewport(browser, width, height, tag) {
   const measures = await page.$$eval('#measure-list dd', (els) => els.map((el) => el.textContent));
   record(tag + ' clock dimensions', /3\.300/.test(measures[0]) && /1\.000/.test(measures[0]), measures.join(' | '));
   record(tag + ' clock volume', /7\.31/.test(measures[1]), measures[1]);
-  record(tag + ' part panel hides face count and surface area', measures.length === 2 && !/face/i.test(measures.join(' ')) && !/surface area/i.test(measures.join(' ')), measures.join(' | '));
+  record(tag + ' part panel hides face count and surface area', measures.length === 3 && !/face/i.test(measures.join(' ')) && !/surface area/i.test(measures.join(' ')), measures.join(' | '));
   const processChoiceGone = await page.$('input[name="process"]') === null;
   const processNote = await page.$eval('.process-pick', (el) => el.textContent);
   record(tag + ' process choice removed', processChoiceGone && /CNC milling/.test(processNote) && !/Turning or lathe/.test(processNote) && !/Request a Quote/.test(processNote), processNote.trim());
@@ -217,7 +227,7 @@ async function runViewport(browser, width, height, tag) {
   await shot(page, tag + '_02_preview_estimate.png');
 
   // Every enabled material
-  const offered = await page.$$eval('input[name="material"]', (els) => els.map((el) => ({ id: el.value, label: el.nextElementSibling.textContent.trim(), checked: el.checked })));
+  const offered = await page.$$eval('#material-select option', (els) => els.filter((el) => el.value).map((el) => ({ id: el.value, label: el.textContent.trim(), checked: el.selected })));
   const expected = await page.evaluate(() => {
     const c = window.GCP_QUOTE_SETTINGS;
     return c.MATERIALS.filter((m) => c.ENABLED_MATERIALS.indexOf(m.id) !== -1).concat(c.OTHER_MATERIAL).map((m) => ({ id: m.id, label: m.label }));
@@ -228,7 +238,7 @@ async function runViewport(browser, width, height, tag) {
   const materials = expected.filter((m) => m.id !== 'other').map((m) => m.id);
   const materialPrices = {};
   for (const id of materials) {
-    await page.$eval('input[name="material"][value="' + id + '"]', (el) => el.click());
+    await chooseMaterial(page, id);
     const body = await text(page, '#estimate-body');
     record(tag + ' material ' + id + ' priced', /per part/.test(body) && !/hand quote/i.test(body), body.slice(0, 80));
     const each = await page.$eval('#estimate-body .price-range', (el) => el.textContent.match(/[0-9]+\.[0-9]{2}/));
@@ -241,12 +251,12 @@ async function runViewport(browser, width, height, tag) {
     materialPrices['al-6061'] < materialPrices['al-7075'],
     JSON.stringify(materialPrices)
   );
-  await page.$eval('input[name="material"][value="other"]', (el) => el.click());
+  await chooseMaterial(page, 'other');
   const otherBody = await text(page, '#estimate-body');
   record(tag + ' other material needs a hand quote',
     /hand quote/i.test(otherBody) && /quoted on request/i.test(otherBody) && !otherBody.includes('$'), otherBody.slice(0, 160));
 
-  await clickSel(page, 'input[name="material"][value="al-6061"]');
+  await chooseMaterial(page, 'al-6061');
 
   await clickNext(page);
     await clickSel(page, 'input[name="tolerance"][value="tight"]');
@@ -282,7 +292,7 @@ async function runViewport(browser, width, height, tag) {
   body = await text(page, '#estimate-body');
   let drawingShown = await page.$eval('#drawing-field', (el) => !el.hidden);
   record(tag + ' dimensional report priced and shows drawing', drawingShown && /per part/.test(body) && /Dimensional inspection report/.test(body) && !/hand quote/i.test(body), body.slice(0, 180));
-  await clickSel(page, '#next-step');
+  await clickSel(page, '#review-continue');
   const drawingErr = await text(page, '#drawing-error');
   record(tag + ' drawing required for dimensional report', /drawing PDF/i.test(drawingErr), drawingErr);
   const drawingInput = await page.$('#drawing-file');
@@ -334,12 +344,12 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' rush changes price', rushPrice !== stdPrice, rushPrice.slice(0, 80) + ' vs ' + stdPrice.slice(0, 80));
 
   await clickNext(page);
-  await clickSel(page, '#send-review');
+  await clickSel(page, '#review-continue');
   let contactErr = await text(page, '#contact-error');
   record(tag + ' contact validation empty', /Please fill in/i.test(contactErr), contactErr);
 
   await fillContact(page, { email: 'not-an-email', itar: '' });
-  await clickSel(page, '#send-review');
+  await clickSel(page, '#review-continue');
   contactErr = await text(page, '#contact-error');
   record(tag + ' contact validation bad email / missing ITAR', /Please fill in/i.test(contactErr), contactErr);
 
@@ -353,7 +363,7 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' ITAR yes still shows a price', itarBlock && /per part/.test(body) && !/hand quote/i.test(body), body.slice(0, 160));
   if (tag === 'desktop') await shot(page, 'desktop_itar_price.png');
 
-  await clickSel(page, '#send-review');
+  await clickSel(page, '#review-continue');
   await page.waitForSelector('#confirm-stage:not([hidden])');
   const payload = await text(page, '#payload-view');
   record(tag + ' ITAR payload omits CAD and keeps the flag', /"itar_cui": true/.test(payload) && /"itarCui": "yes"/.test(payload) && /"files": \[\]/.test(payload) && /"fileName": ""/.test(payload) && !/clock_template/.test(payload), payload.slice(0, 180));
@@ -412,7 +422,7 @@ async function runViewport(browser, width, height, tag) {
   await waitEstimate(page);
   for (let i = 0; i < 5; i++) await clickNext(page);
   await fillContact(page);
-  await clickSel(page, '#send-review');
+  await clickSel(page, '#review-continue');
   await page.waitForSelector('#confirm-stage:not([hidden])');
   await clickSel(page, '#request-quote');
   await page.waitForFunction(() => {
@@ -428,7 +438,7 @@ async function runViewport(browser, width, height, tag) {
   for (let i = 0; i < 5; i++) await clickNext(page);
   await fillContact(page, { phone: '' });
   const phoneLabel = await text(page, 'label[for="contact-phone"]');
-  await clickSel(page, '#send-review');
+  await clickSel(page, '#review-continue');
   await page.waitForSelector('#confirm-stage:not([hidden])');
   await clickSel(page, '#request-quote');
   await page.waitForFunction(() => {
@@ -444,7 +454,7 @@ async function runViewport(browser, width, height, tag) {
   await waitEstimate(page);
   for (let i = 0; i < 5; i++) await clickNext(page);
   await fillContact(page);
-  await clickSel(page, '#send-review');
+  await clickSel(page, '#review-continue');
   await page.waitForSelector('#confirm-stage:not([hidden])');
   await clickSel(page, '#request-quote');
   await page.waitForFunction(() => !document.getElementById('submit-error').hidden, { timeout: 15000 });
@@ -459,7 +469,7 @@ async function runViewport(browser, width, height, tag) {
   await waitEstimate(page);
   for (let i = 0; i < 5; i++) await clickNext(page);
   await fillContact(page);
-  await clickSel(page, '#send-review');
+  await clickSel(page, '#review-continue');
   await page.waitForSelector('#confirm-stage:not([hidden])');
   await clickSel(page, '#request-quote');
   await page.waitForFunction(() => !document.getElementById('submit-error').hidden, { timeout: 15000 });
@@ -485,8 +495,8 @@ async function runViewport(browser, width, height, tag) {
   await waitEstimate(page);
   const localhostMock = await text(page, '#estimate-body');
   record(tag + ' localhost empty endpoint can still use the mock', /per part/.test(localhostMock) && /fake mock prices/.test(localhostMock), localhostMock.slice(0, 180));
-  await page.$eval('#next-step', (el) => el.click());
-  await page.$eval('#next-step', (el) => el.click());
+
+
   for (const finish of ['bead-blast', 'anodize-clear', 'anodize-black']) {
     await page.$eval('input[name="finish"][value="' + finish + '"]', (el) => el.click());
     const finishBody = await text(page, '#estimate-body');

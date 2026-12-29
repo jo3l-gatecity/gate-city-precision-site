@@ -14,7 +14,8 @@
 
   if (new URLSearchParams(window.location.search).get('quote') === '1') {
     window.setTimeout(function () {
-      var openBtn = document.querySelector('[data-quote-open]');
+      var wantsOther = new URLSearchParams(window.location.search).get('material') === 'other';
+      var openBtn = (wantsOther && document.querySelector('[data-quote-open][data-other-material]')) || document.querySelector('[data-quote-open]');
       if (openBtn) openBtn.click();
     }, 0);
   }

@@ -22,7 +22,7 @@
     }
   </script>
 </head>
-<body class="quote-page">
+<body class="quote-page one-page">
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="site-header">
@@ -48,75 +48,117 @@
 
   <main id="main" class="quote-main">
     <div class="wrap quote-wrap">
-      <p class="kicker">Nashua, New Hampshire</p>
-      <h1 class="quote-page-title">Instant estimate</h1>
-      <p class="quote-page-lede">Drop a STEP file for an aluminum machining estimate. IGES is optional. One part per file, up to 50 MB. Joel reviews every quote.</p>
-
-      <section class="upload-stage" id="upload-stage" aria-labelledby="upload-heading">
-        <h2 id="upload-heading">Upload a CAD file</h2>
-        <div class="dropzone" id="dropzone">
-          <p class="dropzone-title">Drop a STEP file</p>
-          <p class="dropzone-sub">One part per file, up to 50 MB. STEP or STP, IGES optional.</p>
-          <label class="button dropzone-browse" for="cad-file">Browse files</label>
-          <input id="cad-file" class="visually-hidden" type="file" accept=".step,.stp,.iges,.igs,application/step,model/iges">
+      <div class="op-intro">
+        <div>
+          <p class="kicker">Nashua, New Hampshire</p>
+          <h1 class="quote-page-title">Instant estimate</h1>
+          <p class="quote-page-lede">Instant estimate for precision aluminum CNC parts. Add your CAD file, choose your options, and see an estimate. Joel reviews every quote.</p>
+          <p class="quote-page-lede op-other"><a href="../index.html?quote=1&amp;material=other">Other material (quoted on request)</a></p>
         </div>
-        <p class="trust-line">Estimate in seconds. Joel reviews every quote and replies within 1 business day. Your files stay confidential and are never shared.</p>
-        <p class="itar-note">Do not upload ITAR or CUI controlled files.</p>
-        <p class="file-error" id="upload-error" role="alert" hidden></p>
-        <p class="parse-status" id="parse-status" hidden></p>
-      </section>
+        <p class="op-help"><strong>Need a hand?</strong> <a href="tel:+16033868842">603-386-8842</a><br>No account needed.</p>
+      </div>
 
-      <section class="wizard-stage" id="wizard-stage" hidden>
-        <div class="wizard-layout">
-          <div class="viewer-col">
-            <div class="viewer-card">
-              <div class="viewer-toolbar">
-                <p id="file-label">No file</p>
-                <button type="button" class="text-btn" id="replace-file">Replace file</button>
+      <input id="cad-file" class="visually-hidden" tabindex="-1" aria-hidden="true" type="file" accept=".step,.stp,.iges,.igs,application/step,model/iges">
+
+      <!-- Kept for existing status hooks; the one-page layout shows the estimator from the start. -->
+      <section class="upload-stage" id="upload-stage" hidden aria-hidden="true"></section>
+
+      <section class="wizard-stage op-stage" id="wizard-stage" data-state="empty">
+        <div class="op-layout">
+          <section class="op-viewer-col" aria-label="Your part">
+            <div class="op-card">
+              <div class="viewer-toolbar op-toolbar">
+                <p id="file-label">Your part</p>
+                <button type="button" class="text-btn" id="replace-file" hidden>Replace file</button>
               </div>
-              <div class="viewer-canvas-wrap">
-                <canvas id="viewer" aria-label="3D preview of the uploaded part. Drag to orbit."></canvas>
-                <p class="viewer-hint">Drag to orbit · scroll to zoom</p>
+              <div class="viewer-canvas-wrap op-viewer" id="viewer-area">
+                <div class="dropzone op-dropzone" id="dropzone">
+                  <div class="op-upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/></svg></div>
+                  <p class="dropzone-title"><span class="op-desktop-copy">Drop a STEP file here</span><span class="op-phone-copy">Add your CAD file</span></p>
+                  <p class="dropzone-sub">Your 3D part will appear here.</p>
+                  <p class="op-or">or</p>
+                  <button class="button" type="button" id="browse-files" aria-describedby="formats">Browse files</button>
+                  <p class="op-formats" id="formats">STEP or STP · IGES / IGS optional<br>One part per file, up to 50 MB</p>
+                </div>
+                <div class="op-processing" id="processing" hidden>
+                  <div class="op-dial" id="progress-dial" role="progressbar" aria-label="Analyzing part" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                    <svg viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="51" fill="none" stroke="#2c3640" stroke-width="7"/><circle id="dial-arc" cx="60" cy="60" r="51" fill="none" stroke="#f0c27a" stroke-width="7" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100"/></svg>
+                    <span class="op-dial-value" id="dial-value">0%</span>
+                  </div>
+                  <h2 class="op-processing-title" id="processing-title">Analyzing part… 0%</h2>
+                  <ol class="op-phases" id="phases">
+                    <li data-phase="read"><span class="op-dot" aria-hidden="true"></span>Reading file</li>
+                    <li data-phase="parse"><span class="op-dot" aria-hidden="true"></span>Opening and measuring CAD</li>
+                    <li data-phase="preview"><span class="op-dot" aria-hidden="true"></span>Preparing 3D preview</li>
+                    <li data-phase="price"><span class="op-dot" aria-hidden="true"></span>Calculating estimate</li>
+                  </ol>
+                  <p class="visually-hidden" id="phase-live" aria-live="polite"></p>
+                  <button class="text-btn" type="button" id="cancel-processing">Cancel</button>
+                </div>
+                <div class="op-error-view" id="preview-unavailable" hidden>
+                  <div class="op-error-icon" aria-hidden="true">!</div>
+                  <p class="dropzone-title" id="preview-unavailable-title">No 3D preview available</p>
+                  <p class="dropzone-sub" id="preview-unavailable-sub">Choose another file</p>
+                  <button type="button" class="button" id="choose-another">Choose another file</button>
+                </div>
+                <canvas id="viewer" aria-label="3D preview of the uploaded part. Drag to orbit." hidden></canvas>
+                <p class="viewer-hint" id="viewer-hint" hidden><span class="op-desktop-copy">Drag to orbit · scroll to zoom</span><span class="op-phone-copy">Drag to orbit · pinch to zoom</span></p>
               </div>
-              <dl class="measure-list" id="measure-list"></dl>
-              <div class="process-pick">
-                <p class="process-label">3-axis aluminum CNC milling</p>
+              <div class="file-error op-error" id="upload-error" role="alert" hidden></div>
+              <p class="parse-status" id="parse-status" hidden></p>
+              <dl class="measure-list op-measures" id="measure-list">
+                <div><dt>Size (L × W × H)</dt><dd>—</dd></div>
+                <div><dt>Volume</dt><dd>—</dd></div>
+                <div><dt>Process</dt><dd>—</dd></div>
+              </dl>
+              <div class="process-pick op-process">
+                <p class="process-label" id="process-label">3-axis aluminum CNC milling</p>
                 <p class="process-reason" id="process-reason"></p>
               </div>
+              <a class="op-mobile-jump" href="#estimate-heading">View estimate below ↓</a>
+              <p class="trust-line op-trust">Your files stay confidential and are never shared. Joel reviews every quote and replies within 1 business day.</p>
+              <p class="itar-note">Do not upload ITAR or CUI controlled files. <a href="mailto:joel@gatecityprecision.com">Contact Joel</a> about those parts.</p>
             </div>
-          </div>
+          </section>
 
-          <div class="steps-col">
-            <ol class="step-nav" id="step-nav"></ol>
-
+          <section class="op-card op-options-col" aria-labelledby="options-title">
+            <div class="op-panel-head"><h2 id="options-title">Part options</h2><span class="op-wait-tag" id="options-tag">Waiting for file</span></div>
+            <p class="op-panel-note" id="options-note">Add a CAD file to choose your material, finish, and quantity.</p>
             <form id="wizard-form" novalidate>
-              <section class="step-panel" data-step="material" aria-labelledby="step-material-title">
-                <h2 id="step-material-title">Material</h2>
-                <div class="choice-grid" id="material-choices"></div>
+              <fieldset id="options-fieldset" class="op-options" disabled>
+              <section class="step-panel op-step" data-step="material" aria-labelledby="step-material-title">
+                <h3 id="step-material-title"><span class="op-num">1</span>Material and tolerance</h3>
+                <div class="field">
+                  <label for="material-select">Material</label>
+                  <select id="material-select" name="materialSelect"></select>
+                </div>
+                <div class="choice-grid op-grid2" id="material-choices" hidden></div>
+                <div class="op-grid2 op-gap">
+                  <label class="choice"><input type="radio" name="tolerance" value="standard" checked> <span>Standard ±0.005 in</span></label>
+                  <label class="choice"><input type="radio" name="tolerance" value="tight"> <span>Tighter than ±0.005 in</span></label>
+                </div>
+                <p class="help">Tighter tolerances need a hand quote.</p>
               </section>
 
-              <section class="step-panel" data-step="tolerance" hidden aria-labelledby="step-tolerance-title">
-                <h2 id="step-tolerance-title">Tolerance</h2>
-                <label class="choice"><input type="radio" name="tolerance" value="standard" checked> Standard ±0.005 in</label>
-                <label class="choice"><input type="radio" name="tolerance" value="tight"> Tight, tighter than ±0.005 in</label>
-                <p class="help">Tight tolerances need a hand quote. This page will not show an instant price for them.</p>
-              </section>
-
-              <section class="step-panel" data-step="finish" hidden aria-labelledby="step-finish-title">
-                <h2 id="step-finish-title">Finish</h2>
-                <label class="choice"><input type="radio" name="finish" value="as-machined" checked> As-machined</label>
-                <label class="choice"><input type="radio" name="finish" value="bead-blast"> Bead blast</label>
-                <label class="choice"><input type="radio" name="finish" value="anodize-clear"> Type II anodize clear</label>
-                <label class="choice"><input type="radio" name="finish" value="anodize-black"> Type II anodize black</label>
+              <section class="step-panel op-step" data-step="finish" aria-labelledby="step-finish-title">
+                <h3 id="step-finish-title"><span class="op-num">2</span>Finish</h3>
+                <div class="op-grid2">
+                  <label class="choice"><input type="radio" name="finish" value="as-machined" checked> <span>As-machined</span></label>
+                  <label class="choice"><input type="radio" name="finish" value="bead-blast"> <span>Bead blast</span></label>
+                  <label class="choice"><input type="radio" name="finish" value="anodize-clear"> <span>Type II anodize clear</span></label>
+                  <label class="choice"><input type="radio" name="finish" value="anodize-black"> <span>Type II anodize black</span></label>
+                </div>
                 <p class="help">Need another finish? Use <a href="../index.html?quote=1">Request a Quote</a>.</p>
               </section>
 
-              <section class="step-panel" data-step="addons" hidden aria-labelledby="step-addons-title">
-                <h2 id="step-addons-title">Inspection and quality</h2>
-                <p class="help">A drawing PDF is required for the dimensional inspection report and the FAI.</p>
-                <label class="choice"><input type="checkbox" id="addon-coc" name="certificateOfConformance"> Certificate of Conformance</label>
-                <label class="choice"><input type="checkbox" id="addon-dimensional" name="dimensionalReport"> Dimensional inspection report (first piece)</label>
-                <label class="choice"><input type="checkbox" id="addon-fai" name="firstArticle"> AS9102 First Article</label>
+              <section class="step-panel op-step" data-step="addons" aria-labelledby="step-addons-title">
+                <h3 id="step-addons-title"><span class="op-num">3</span>Inspection and quality <span class="op-optional">Optional</span></h3>
+                <div class="op-stack">
+                  <label class="choice"><input type="checkbox" id="addon-coc" name="certificateOfConformance"> <span>Certificate of Conformance</span></label>
+                  <label class="choice"><input type="checkbox" id="addon-dimensional" name="dimensionalReport"> <span>Dimensional inspection report (first piece)</span></label>
+                  <label class="choice"><input type="checkbox" id="addon-fai" name="firstArticle"> <span>AS9102 First Article</span></label>
+                </div>
+                <p class="help">A drawing PDF is required for the dimensional inspection report and the AS9102 First Article.</p>
                 <p class="help">Parts with more than about 60 characteristics are quoted by hand.</p>
                 <div class="field" id="drawing-field" hidden>
                   <label for="drawing-file">Drawing PDF</label>
@@ -127,76 +169,87 @@
                 </div>
               </section>
 
-              <section class="step-panel" data-step="quantity" hidden aria-labelledby="step-quantity-title">
-                <h2 id="step-quantity-title">Quantity and lead time</h2>
-                <div class="field">
-                  <label for="quantity">Quantity</label>
-                  <input id="quantity" name="quantity" type="number" min="1" max="100000" step="1" value="1" inputmode="numeric">
+              <section class="step-panel op-step" data-step="quantity" aria-labelledby="step-quantity-title">
+                <h3 id="step-quantity-title"><span class="op-num">4</span><label for="quantity">Quantity and lead time</label></h3>
+                <div class="op-qty">
+                  <input id="quantity" name="quantity" type="number" min="1" max="100000" step="1" value="1" inputmode="numeric" aria-label="Quantity">
+                  <div class="qty-breaks" id="qty-breaks" role="group" aria-label="Quantity shortcuts"></div>
                 </div>
-                <div class="qty-breaks" id="qty-breaks" role="group" aria-label="Quantity shortcuts"></div>
-                <fieldset class="lead-pick">
+                <fieldset class="lead-pick op-lead">
                   <legend>Lead time</legend>
-                  <label class="choice"><input type="radio" name="leadTime" value="standard" checked> Standard</label>
-                  <label class="choice"><input type="radio" name="leadTime" value="rush"> Rush</label>
+                  <div class="op-grid2">
+                    <label class="choice"><input type="radio" name="leadTime" value="standard" checked> <span>Standard</span></label>
+                    <label class="choice"><input type="radio" name="leadTime" value="rush"> <span>Rush</span></label>
+                  </div>
+                  <p class="op-lead-text" id="lead-time-options">Lead time appears after your part is analyzed.</p>
                 </fieldset>
               </section>
 
-              <section class="step-panel" data-step="contact" hidden aria-labelledby="step-contact-title">
-                <h2 id="step-contact-title">Contact information</h2>
-                <div class="field">
-                  <label for="contact-name">Name</label>
-                  <input id="contact-name" name="name" type="text" autocomplete="name" required>
+              <section class="step-panel op-step" data-step="contact" aria-labelledby="step-contact-title">
+                <h3 id="step-contact-title"><span class="op-num">5</span>Contact information</h3>
+                <div class="op-grid2">
+                  <div class="field">
+                    <label for="contact-name">Name (required)</label>
+                    <input id="contact-name" name="name" type="text" autocomplete="name" required>
+                  </div>
+                  <div class="field">
+                    <label for="contact-company">Company (required)</label>
+                    <input id="contact-company" name="company" type="text" autocomplete="organization" required>
+                  </div>
+                  <div class="field">
+                    <label for="contact-email">Email (required)</label>
+                    <input id="contact-email" name="email" type="email" autocomplete="email" required>
+                  </div>
+                  <div class="field">
+                    <label for="contact-phone">Phone (optional)</label>
+                    <input id="contact-phone" name="phone" type="tel" autocomplete="tel">
+                  </div>
                 </div>
                 <div class="field">
-                  <label for="contact-company">Company</label>
-                  <input id="contact-company" name="company" type="text" autocomplete="organization" required>
-                </div>
-                <div class="field">
-                  <label for="contact-email">Email</label>
-                  <input id="contact-email" name="email" type="email" autocomplete="email" required>
-                </div>
-                <div class="field">
-                  <label for="contact-phone">Phone (optional)</label>
-                  <input id="contact-phone" name="phone" type="tel" autocomplete="tel">
-                </div>
-                <div class="field">
-                  <label for="contact-notes">Notes</label>
-                  <textarea id="contact-notes" name="notes" rows="3" placeholder="Optional notes for Joel"></textarea>
+                  <label for="contact-notes">Notes (optional)</label>
+                  <textarea id="contact-notes" name="notes" rows="2" placeholder="Optional notes for Joel"></textarea>
                 </div>
                 <fieldset class="itar-pick">
-                  <legend>Is this part ITAR or CUI controlled?</legend>
-                  <label class="choice"><input type="radio" name="itarCui" value="no"> No</label>
-                  <label class="choice"><input type="radio" name="itarCui" value="yes"> Yes</label>
+                  <legend>Is this part ITAR or CUI controlled? (required)</legend>
+                  <div class="op-grid2">
+                    <label class="choice"><input type="radio" name="itarCui" value="no"> <span>No</span></label>
+                    <label class="choice"><input type="radio" name="itarCui" value="yes"> <span>Yes</span></label>
+                  </div>
                 </fieldset>
                 <div class="itar-block" id="itar-block" hidden>
                   <p>Do not upload the controlled CAD file with this estimate. Email <a href="mailto:joel@gatecityprecision.com">joel@gatecityprecision.com</a> or call <a href="tel:+16033868842">603-386-8842</a> if Joel needs the file.</p>
                 </div>
                 <p class="file-error" id="contact-error" role="alert" hidden></p>
               </section>
+              </fieldset>
 
-              <div class="step-actions">
+              <div class="step-actions" hidden>
                 <button type="button" class="button button-quiet" id="back-step">Back</button>
                 <button type="button" class="button" id="next-step">Next</button>
-                <button type="submit" class="button" id="send-review" hidden>Continue</button>
               </div>
+              <button type="submit" id="send-review" hidden>Continue</button>
             </form>
-          </div>
+          </section>
 
-          <aside class="estimate-col" aria-labelledby="estimate-heading">
-            <div class="estimate-panel" id="estimate-panel">
+          <aside class="op-price-col" aria-labelledby="estimate-heading">
+            <div class="estimate-panel op-card" id="estimate-panel">
               <h2 id="estimate-heading">Estimate</h2>
               <div id="estimate-body"></div>
+              <button type="button" class="button op-full" id="review-continue" disabled>Review and continue</button>
+              <p class="help op-center" id="review-hint">Upload a part to see an estimate.</p>
               <p class="estimate-disclaimer">Estimate only, Joel confirms the final price within 1 business day.</p>
+              <p class="op-price-foot">Nothing is sent to Joel until you review and request a quote.</p>
             </div>
           </aside>
         </div>
       </section>
 
-      <section class="confirm-stage" id="confirm-stage" hidden aria-labelledby="confirm-heading">
+      <section class="confirm-stage op-confirm" id="confirm-stage" hidden aria-labelledby="confirm-heading">
         <h2 id="confirm-heading">Estimate ready</h2>
         <p id="confirm-lead">This estimate has not been sent to Joel yet.</p>
         <pre class="estimate-summary" id="estimate-summary" tabindex="0"></pre>
         <div class="confirm-actions">
+          <button type="button" class="button button-quiet" id="edit-estimate">Edit estimate</button>
           <button type="button" class="button button-quiet" id="copy-estimate">Copy estimate</button>
           <button type="button" class="button" id="request-quote">Request this quote</button>
           <a class="button button-quiet" id="send-to-joel" href="../index.html?quote=1">Send to Joel with Request a Quote</a>

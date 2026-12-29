@@ -242,27 +242,25 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   }
 
   function renderChoices() {
-    els.materialChoices.innerHTML = '';
+    var select = document.getElementById('material-select');
+    select.innerHTML = '';
     config.MATERIALS.filter(function (material) {
       return config.ENABLED_MATERIALS.indexOf(material.id) !== -1;
     }).concat(config.OTHER_MATERIAL ? [config.OTHER_MATERIAL] : []).forEach(function (material) {
-      var label = document.createElement('label');
-      label.className = 'choice';
-      var input = document.createElement('input');
-      input.type = 'radio';
-      input.name = 'material';
-      input.value = material.id;
-      input.checked = material.id === state.materialId;
-      input.addEventListener('change', function () {
-        state.materialId = material.id;
+      var option = document.createElement('option');
+      option.value = material.id;
+      option.textContent = material.label;
+      option.selected = material.id === state.materialId;
+      select.appendChild(option);
+    });
+    select.value = state.materialId;
+    if (!select.dataset.bound) {
+      select.dataset.bound = '1';
+      select.addEventListener('change', function () {
+        state.materialId = select.value;
         updateEstimate();
       });
-      var span = document.createElement('span');
-      span.textContent = material.label;
-      label.appendChild(input);
-      label.appendChild(span);
-      els.materialChoices.appendChild(label);
-    });
+    }
 
     els.qtyBreaks.innerHTML = '';
     config.QUANTITY_BREAKS.forEach(function (qty) {
@@ -279,6 +277,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       els.qtyBreaks.appendChild(btn);
     });
 
+    if (!els.stepNav) return;
     els.stepNav.innerHTML = '';
     STEPS.forEach(function (step, index) {
       var li = document.createElement('li');
@@ -293,31 +292,14 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   function renderQtyPressed() {
     Array.prototype.forEach.call(els.qtyBreaks.querySelectorAll('button'), function (btn) {
-      btn.setAttribute('aria-pressed', Number(btn.textContent) === state.quantity ? 'true' : 'false');
+      var active = pageState === 'loaded' || pageState === 'parse';
+      btn.setAttribute('aria-pressed', active && Number(btn.textContent) === state.quantity ? 'true' : 'false');
     });
   }
 
-  function renderMeasures() {
+  function measureRows(rows) {
     els.measureList.innerHTML = '';
-    if (state.multiBody) {
-      var multiRow = document.createElement('div');
-      multiRow.innerHTML = '<dt>CAD</dt><dd>' + MULTI_BODY_MESSAGE + '</dd>';
-      els.measureList.appendChild(multiRow);
-      els.processReason.textContent = MULTI_BODY_MESSAGE;
-      return;
-    }
-    if (state.parseFailed || !state.measurements) {
-      var fail = document.createElement('div');
-      fail.innerHTML = '<dt>CAD</dt><dd>File did not open</dd>';
-      els.measureList.appendChild(fail);
-      els.processReason.textContent = 'The file could not be measured.';
-      return;
-    }
-    var m = state.measurements;
-    [
-      ['Size', cad.formatIn(m.bboxIn[0]) + ' × ' + cad.formatIn(m.bboxIn[1]) + ' × ' + cad.formatIn(m.bboxIn[2]) + ' in'],
-      ['Volume', cad.formatIn(m.volumeIn3, 3) + ' in³']
-    ].forEach(function (row) {
+    rows.forEach(function (row) {
       var wrap = document.createElement('div');
       var dt = document.createElement('dt');
       dt.textContent = row[0];
@@ -327,6 +309,29 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       wrap.appendChild(dd);
       els.measureList.appendChild(wrap);
     });
+  }
+
+  function renderMeasures() {
+    if (pageState === 'empty' || pageState === 'processing') {
+      measureRows([['Size (L × W × H)', '—'], ['Volume', '—'], ['Process', '—']]);
+      return;
+    }
+    if (state.multiBody) {
+      measureRows([['Size (L × W × H)', '—'], ['Volume', '—'], ['Process', '—']]);
+      els.processReason.textContent = MULTI_BODY_MESSAGE;
+      return;
+    }
+    if (state.parseFailed || !state.measurements) {
+      measureRows([['Size (L × W × H)', '—'], ['Volume', '—'], ['Process', 'Could not measure']]);
+      els.processReason.textContent = 'The file could not be measured.';
+      return;
+    }
+    var m = state.measurements;
+    measureRows([
+      ['Size (L × W × H)', cad.formatIn(m.bboxIn[0]) + ' × ' + cad.formatIn(m.bboxIn[1]) + ' × ' + cad.formatIn(m.bboxIn[2]) + ' in'],
+      ['Volume', cad.formatIn(m.volumeIn3, 3) + ' in³'],
+      ['Process', '3-axis aluminum CNC milling']
+    ]);
   }
 
   function isPreviewHost() {
@@ -383,12 +388,53 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     });
   }
 
+  // Shows whatever lead time the pricing service returns for this request.
+  function shippingText(estimate) {
+    var days = estimate.leadTimeDays;
+    if (typeof days !== 'number' || !isFinite(days) || days < 0) {
+      return 'Joel confirms the shipping time after approval.';
+    }
+    return 'Ships about ' + days + (days === 1 ? ' business day' : ' business days') + ' after approval.';
+  }
+
+  function dashEstimate(message) {
+    return '<p class="lead-line">Estimated price</p>' +
+      '<p class="price-range">— <small>per part</small></p>' +
+      '<p class="price-each">— total</p>' +
+      '<div class="op-lead-price lead-line">Lead time: —</div>' +
+      '<p class="label-qty">Quantity pricing</p>' +
+      '<table class="break-table"><thead><tr><th>Qty</th><th>Each</th><th>Total</th></tr></thead><tbody>' +
+      config.QUANTITY_BREAKS.map(function (q) { return '<tr><td>' + q + '</td><td>—</td><td>—</td></tr>'; }).join('') +
+      '</tbody></table>' +
+      (message ? '<p class="help op-center">' + message + '</p>' : '');
+  }
+
+  function setLeadTimeOptionText(text) {
+    var node = document.getElementById('lead-time-options');
+    if (node) node.textContent = text;
+  }
+
   function renderEstimate(estimate) {
     lastEstimate = estimate;
     var html = '';
+    var ready = pageState === 'loaded' || pageState === 'parse';
+    if (!ready && !estimate.multiBody) {
+      var msg = pageState === 'processing' ? 'Your estimate will appear when the part is ready.' : '';
+      html = dashEstimate(msg);
+      setLeadTimeOptionText(pageState === 'processing' ? 'Lead time appears when the part is ready.' : 'Lead time appears after your part is analyzed.');
+      els.estimateBody.innerHTML = html;
+      updateReviewButton();
+      renderQtyPressed();
+      return estimate;
+    }
     if (estimate.calculating) {
       html += '<div class="calculating" role="status"><span class="spinner" aria-hidden="true"></span> Calculating your price…</div>';
-      if (lastPricedHtml) html += '<div class="stale-price" aria-hidden="true">' + lastPricedHtml + '</div>';
+      if (lastPricedHtml) {
+        // Keep the previous price dimmed, but never show a previous quantity's shipping time.
+        var previous = lastPricedHtml.replace(/<p class="lead-line ship-line">[^<]*<\/p>/, '');
+        html += '<div class="stale-price" aria-hidden="true">' + previous + '</div>';
+      }
+      setLeadTimeOptionText('Updating lead time…');
     } else if (estimate.multiBody) {
       html += '<div class="manual-box" id="multi-body-message"><strong>' + MULTI_BODY_MESSAGE + '</strong>';
       html += '<p>Or send it to Joel with <a href="../index.html?quote=1">Request a Quote</a>.</p></div>';
@@ -405,7 +451,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       html += '<p class="lead-line">Estimated price</p>';
       html += '<p class="price-range">' + money(price.each) + ' per part</p>';
       html += '<p class="price-each">' + money(price.total) + ' total for ' + estimate.quantity + '</p>';
-      html += '<p class="lead-line">Ships about ' + estimate.leadTimeDays + ' business days after approval.</p>';
+      html += '<p class="lead-line ship-line">' + shippingText(estimate) + '</p>';
       if (estimate.mock && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
         html += '<p class="lead-line">Preview is using fake mock prices. These are not shop prices.</p>';
       }
@@ -434,6 +480,11 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     }
     els.estimateBody.innerHTML = html;
     if (!estimate.calculating && estimate.current) lastPricedHtml = html;
+    if (!estimate.calculating) {
+      if (estimate.current && !estimate.manual) setLeadTimeOptionText(shippingText(estimate));
+      else setLeadTimeOptionText('Joel confirms timing after he receives the request.');
+    }
+    updateReviewButton();
     renderQtyPressed();
     return estimate;
   }
@@ -678,17 +729,11 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   function goToStep(index) {
     state.stepIndex = Math.max(0, Math.min(STEPS.length - 1, index));
-    STEPS.forEach(function (step, i) {
+    // One-page layout: every option section stays visible.
+    STEPS.forEach(function (step) {
       var panel = document.querySelector('[data-step="' + step + '"]');
-      panel.hidden = i !== state.stepIndex;
+      if (panel) panel.hidden = false;
     });
-    Array.prototype.forEach.call(els.stepNav.querySelectorAll('button'), function (btn, i) {
-      if (i === state.stepIndex) btn.setAttribute('aria-current', 'step');
-      else btn.removeAttribute('aria-current');
-    });
-    els.backStep.hidden = state.stepIndex === 0;
-    els.nextStep.hidden = state.stepIndex === STEPS.length - 1;
-    els.sendReview.hidden = state.stepIndex !== STEPS.length - 1;
   }
 
   function needsDrawing() {
@@ -911,111 +956,525 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     return result;
   }
 
+  // ----- One-page estimator state -----
+  // pageState: empty | processing | loaded | parse | multi
+  var pageState = 'empty';
+  var attemptId = 0;
+  var processing = false;
+  var activeWorker = null;
+  var previousPart = null;
+  var defaultsApplied = false;
+  var progressPct = 0;
+
+  function el(id) { return document.getElementById(id); }
+
+  function showFileError(title, detail, contact) {
+    var box = els.uploadError;
+    box.innerHTML = '';
+    var strong = document.createElement('strong');
+    strong.textContent = title;
+    box.appendChild(strong);
+    if (detail) box.appendChild(document.createTextNode(detail));
+    if (contact) {
+      box.appendChild(document.createTextNode(' '));
+      var a = document.createElement('a');
+      a.href = 'mailto:joel@gatecityprecision.com';
+      a.textContent = contact === 'contact' ? 'contact Joel' : 'Contact Joel';
+      box.appendChild(a);
+      box.appendChild(document.createTextNode('.'));
+    }
+    box.hidden = false;
+    els.dropzone && els.dropzone.classList.add('has-error');
+  }
+
+  function clearFileError() {
+    hide(els.uploadError);
+    if (els.dropzone) els.dropzone.classList.remove('has-error');
+  }
+
+  function setProgress(pct, phase) {
+    pct = Math.max(progressPct, Math.min(100, Math.round(pct)));
+    progressPct = pct;
+    var dial = el('progress-dial');
+    dial.setAttribute('aria-valuenow', String(pct));
+    dial.setAttribute('aria-valuetext', 'Analyzing part, ' + pct + ' percent');
+    el('dial-arc').setAttribute('stroke-dasharray', pct + ' 100');
+    el('dial-value').textContent = pct + '%';
+    el('processing-title').textContent = 'Analyzing part… ' + pct + '%';
+    var order = ['read', 'parse', 'preview', 'price'];
+    var idx = order.indexOf(phase);
+    Array.prototype.forEach.call(document.querySelectorAll('#phases li'), function (li) {
+      var i = order.indexOf(li.getAttribute('data-phase'));
+      li.classList.toggle('done', i < idx || pct >= 100);
+      li.classList.toggle('active', i === idx && pct < 100);
+      var dot = li.querySelector('.op-dot');
+      dot.textContent = (i < idx || pct >= 100) ? '✓' : '';
+    });
+    var live = el('phase-live');
+    var label = document.querySelector('#phases li[data-phase="' + phase + '"]');
+    if (label && live.textContent !== label.textContent.replace('✓', '')) live.textContent = label.textContent.replace('✓', '');
+  }
+
+  function setViewerMode(mode) {
+    // mode: empty | processing | loaded | unavailable
+    el('dropzone').hidden = mode !== 'empty';
+    el('processing').hidden = mode !== 'processing';
+    el('preview-unavailable').hidden = mode !== 'unavailable';
+    els.canvas.hidden = mode !== 'loaded';
+    el('viewer-hint').hidden = mode !== 'loaded';
+  }
+
+  function setOptionsEnabled(on) {
+    el('options-fieldset').disabled = !on;
+  }
+
+  function applyDefaultsOnce() {
+    if (defaultsApplied) return;
+    defaultsApplied = true;
+    state.materialId = 'al-6061';
+    renderChoices();
+    document.querySelector('input[name="tolerance"][value="standard"]').checked = true;
+    document.querySelector('input[name="finish"][value="as-machined"]').checked = true;
+    document.querySelector('input[name="leadTime"][value="standard"]').checked = true;
+    els.quantity.value = String(state.quantity || 1);
+  }
+
+  function clearDefaultSelection() {
+    var select = el('material-select');
+    var placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'Choose a material';
+    select.insertBefore(placeholder, select.firstChild);
+    select.value = '';
+    document.querySelectorAll('input[name="tolerance"], input[name="finish"], input[name="leadTime"]').forEach(function (input) {
+      input.checked = false;
+    });
+    els.quantity.value = '';
+    els.quantity.placeholder = '—';
+  }
+
+  function setPageState(next) {
+    pageState = next;
+    els.wizardStage.setAttribute('data-state', next);
+    var ready = next === 'loaded' || next === 'parse';
+    var replace = el('replace-file');
+    replace.hidden = !(next === 'loaded' || next === 'parse' || next === 'multi');
+    if (next === 'empty') {
+      setViewerMode('empty');
+      els.fileLabel.textContent = 'Your part';
+    } else if (next === 'processing') {
+      setViewerMode('processing');
+    } else if (next === 'loaded') {
+      setViewerMode('loaded');
+    } else {
+      setViewerMode('unavailable');
+      el('preview-unavailable-title').textContent = next === 'multi' ? 'More than one solid body' : 'No 3D preview available';
+      el('preview-unavailable-sub').textContent = next === 'multi' ? 'Please upload one part per file' : 'Choose another file';
+    }
+    setOptionsEnabled(ready);
+    var tag = el('options-tag');
+    var note = el('options-note');
+    if (next === 'processing') {
+      tag.textContent = 'Analyzing file';
+      note.textContent = 'Your options will be available when the part is ready.';
+    } else if (ready) {
+      tag.textContent = next === 'parse' ? 'Hand quote' : 'CNC milling';
+      note.textContent = 'Choose your options below. The estimate updates as you make changes.';
+    } else {
+      tag.textContent = 'Waiting for file';
+      note.textContent = 'Add a CAD file to choose your material, finish, and quantity.';
+    }
+    if (ready) applyDefaultsOnce();
+    if (!ready) {
+      el('lead-time-options').textContent = next === 'processing'
+        ? 'Lead time appears when the part is ready.'
+        : 'Lead time appears after your part is analyzed.';
+    }
+    updateReviewButton();
+    renderQtyPressed();
+  }
+
+  function updateReviewButton() {
+    var btn = el('review-continue');
+    var hint = el('review-hint');
+    if (!btn) return;
+    var ready = pageState === 'loaded' || pageState === 'parse';
+    var est = lastEstimate || {};
+    var busy = processing;
+    btn.disabled = !ready || busy || !!est.multiBody || pageState === 'multi';
+    if (pageState === 'empty') hint.textContent = 'Upload a part to see an estimate.';
+    else if (pageState === 'processing') hint.textContent = 'Your estimate will appear when the part is ready.';
+    else if (pageState === 'multi') hint.textContent = 'Choose one part per file to continue.';
+    else hint.textContent = '';
+    hint.hidden = !hint.textContent;
+  }
+
+  function snapshotPart() {
+    if (pageState !== 'loaded' && pageState !== 'parse' && pageState !== 'multi') return null;
+    return {
+      pageState: pageState,
+      file: state.file,
+      measurements: state.measurements,
+      parseFailed: state.parseFailed,
+      multiBody: state.multiBody,
+      parseError: state.parseError,
+      looksRound: state.looksRound,
+      meshes: lastMeshes,
+      estimate: lastEstimate,
+      pricedHtml: lastPricedHtml,
+      label: els.fileLabel.textContent,
+      reason: els.processReason.textContent,
+      measures: els.measureList.innerHTML,
+      errorHtml: els.uploadError.hidden ? null : els.uploadError.innerHTML,
+      statusText: els.parseStatus.hidden ? null : els.parseStatus.textContent
+    };
+  }
+
+  var lastMeshes = null;
+
+  function restorePart(prev) {
+    state.file = prev.file;
+    state.measurements = prev.measurements;
+    state.parseFailed = prev.parseFailed;
+    state.multiBody = prev.multiBody;
+    state.parseError = prev.parseError;
+    state.looksRound = prev.looksRound;
+    lastMeshes = prev.meshes;
+    lastPricedHtml = prev.pricedHtml;
+    els.fileLabel.textContent = prev.label;
+    els.processReason.textContent = prev.reason;
+    setPageState(prev.pageState);
+    els.measureList.innerHTML = prev.measures;
+    if (prev.pageState === 'loaded' && prev.meshes && prev.measurements) showMeshes(prev.meshes, prev.measurements);
+    else clearViewer();
+    renderEstimate(prev.estimate);
+    if (prev.errorHtml !== null) {
+      els.uploadError.innerHTML = prev.errorHtml;
+      els.uploadError.hidden = false;
+    }
+    if (prev.statusText !== null) {
+      els.parseStatus.hidden = false;
+      els.parseStatus.textContent = prev.statusText;
+    }
+  }
+
+  function stopWorker() {
+    if (activeWorker) {
+      activeWorker.terminate();
+      activeWorker = null;
+    }
+  }
+
   function resetToUpload() {
+    attemptId += 1;
+    processing = false;
+    stopWorker();
     state.file = null;
     state.drawing = null;
     state.parseFailed = false;
     state.multiBody = false;
     state.measurements = null;
-    lastPricedHtml = '';
-    estimateSeq += 1;
-    state.itarCui = '';
-    els.cadFile.value = '';
-    els.drawingFile.value = '';
-    hide(els.uploadError);
-    hide(els.parseStatus);
-    els.uploadStage.hidden = false;
-    els.wizardStage.hidden = true;
-    els.confirmStage.hidden = true;
-    clearViewer();
-  }
-
-  async function handleCadFile(file) {
-    setError(els.uploadError, '');
-    if (!file) return;
-    var kind = ext(file.name);
-    if (config.ALLOWED_CAD_EXT.indexOf(kind) === -1) {
-      setError(els.uploadError, 'Please export your part as a STEP (.step/.stp) file and upload that.');
-      return;
-    }
-    if (file.size > config.MAX_CAD_BYTES) {
-      setError(els.uploadError, '"' + file.name + '" is over the 50 MB limit.');
-      return;
-    }
-    if (file.size < 32) {
-      setError(els.uploadError, '"' + file.name + '" is too small to be a CAD file.');
-      return;
-    }
-    var header = await readHeader(file);
-    if ((kind === 'step' || kind === 'stp') && !looksLikeStep(header)) {
-      setError(els.uploadError, '"' + file.name + '" does not look like a STEP file. The contents are not ISO-10303-21.');
-      return;
-    }
-    if ((kind === 'iges' || kind === 'igs') && !looksLikeIges(header) && header.indexOf('S      1') === -1) {
-      // IGES headers vary; still try to parse, but reject obvious non-IGES binaries such as JPEG.
-      if (header.charCodeAt(0) === 0xff || header.indexOf('%PDF') === 0 || header.indexOf('ISO-10303') === -1 && /[^\x09\x0a\x0d\x20-\x7e]/.test(header)) {
-        setError(els.uploadError, '"' + file.name + '" does not look like an IGES file.');
-        return;
-      }
-    }
-
-    state.file = file;
-    state.measurements = null;
-    state.parseFailed = false;
-    state.multiBody = false;
+    lastMeshes = null;
     lastPricedHtml = '';
     estimateSeq += 1;
     if (estimateAbort) estimateAbort.abort();
-    warmPricing(false);
-    els.parseStatus.hidden = false;
-    els.parseStatus.textContent = 'Opening ' + file.name + '…';
+    state.itarCui = '';
+    els.cadFile.value = '';
+    els.drawingFile.value = '';
+    clearFileError();
+    hide(els.parseStatus);
+    els.confirmStage.hidden = true;
+    els.wizardStage.hidden = false;
+    clearViewer();
+    els.processReason.textContent = '';
+    renderMeasures();
+    setPageState('empty');
+    renderEstimate({ empty: true, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
+  }
 
-    try {
-      var result = await parseCad(file);
-      var measurements = cad.measureMeshes(result.meshes);
-      var suggestion = cad.roundPartCheck(measurements);
-      state.parseFailed = false;
-      state.multiBody = false;
-      state.parseError = '';
-      state.measurements = measurements;
-      state.looksRound = !!suggestion.isRound;
-      state.process = 'milling';
-      els.processReason.textContent = suggestion.isRound
-        ? 'This part looks round, so it needs a hand quote. Continue and send it to Joel with Request a Quote.'
-        : '';
-      els.fileLabel.textContent = file.name;
-      renderMeasures();
-      showMeshes(result.meshes, measurements);
-      els.uploadStage.hidden = true;
-      els.wizardStage.hidden = false;
-      els.confirmStage.hidden = true;
-      goToStep(0);
-      renderEstimate({ calculating: true, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
-      requestEstimate();
-      hide(els.parseStatus);
-    } catch (err) {
-      state.multiBody = !!(err && err.multiBody);
-      state.parseFailed = !state.multiBody;
-      state.parseError = err && err.message ? err.message : 'The CAD file could not be opened.';
-      state.measurements = null;
-      state.looksRound = false;
-      els.fileLabel.textContent = file.name;
-      renderMeasures();
-      clearViewer();
-      els.processReason.textContent = state.parseError;
-      els.uploadStage.hidden = true;
-      els.wizardStage.hidden = false;
-      goToStep(0);
-      updateEstimate();
-      if (state.multiBody) {
-        renderMeasures();
-        els.processReason.textContent = MULTI_BODY_MESSAGE;
-        hide(els.parseStatus);
+  function readFileWithProgress(file, id) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onprogress = function (e) {
+        if (id !== attemptId) return;
+        if (e.lengthComputable && e.total) setProgress(10 * e.loaded / e.total, 'read');
+      };
+      reader.onload = function () {
+        if (id === attemptId) setProgress(10, 'read');
+        resolve(reader.result);
+      };
+      reader.onerror = function () { reject(new Error('read')); };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+  function runInWorker(buffer, kind, id) {
+    return new Promise(function (resolve, reject) {
+      var worker;
+      try {
+        worker = new Worker('cad-worker.js');
+      } catch (err) {
+        reject({ fallback: true });
         return;
       }
-      els.parseStatus.hidden = false;
-      els.parseStatus.textContent = state.parseError + ' You can still send the file for a hand quote.';
+      activeWorker = worker;
+      worker.onmessage = function (e) {
+        var m = e.data || {};
+        if (m.id !== id || id !== attemptId) return;
+        if (m.type === 'stage') {
+          setProgress(m.pct, m.stage === 'measured' ? 'preview' : 'parse');
+          return;
+        }
+        worker.terminate();
+        if (activeWorker === worker) activeWorker = null;
+        if (m.type === 'done') resolve(m);
+        else reject(m);
+      };
+      worker.onerror = function () {
+        worker.terminate();
+        if (activeWorker === worker) activeWorker = null;
+        reject({ fallback: true });
+      };
+      worker.postMessage({ id: id, kind: kind, buffer: buffer }, [buffer]);
+    });
+  }
+
+  async function runOnMainThread(file) {
+    var result = await parseCad(file);
+    var measurements = cad.measureMeshes(result.meshes);
+    var suggestion = cad.roundPartCheck(measurements);
+    return { meshes: result.meshes, measurements: measurements, suggestion: suggestion };
+  }
+
+  function finishProcessingSoon(id, done) {
+    setProgress(100, 'price');
+    setTimeout(function () {
+      if (id !== attemptId) return;
+      processing = false;
+      done();
+    }, 180);
+  }
+
+  function showParseFailure(file, err, readerFailed) {
+    state.multiBody = !!(err && err.multiBody);
+    state.parseFailed = !state.multiBody;
+    state.parseError = err && err.message ? err.message : 'The CAD file could not be opened.';
+    state.measurements = null;
+    state.looksRound = false;
+    lastMeshes = null;
+    els.fileLabel.textContent = file.name;
+    clearViewer();
+    hide(els.parseStatus);
+    if (state.multiBody) {
+      setPageState('multi');
+      renderMeasures();
+      els.processReason.textContent = MULTI_BODY_MESSAGE;
+      showFileError('This file has more than one solid body.', 'Please upload one part per file, or use Request a Quote.');
+      renderEstimate({ multiBody: true, calculating: false, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
+      return;
     }
+    setPageState('parse');
+    renderMeasures();
+    els.processReason.textContent = 'The file could not be measured.';
+    if (readerFailed) {
+      showFileError("The CAD reader couldn't load.", 'Reload the page to try again, or continue for a hand quote from Joel.');
+    } else {
+      showFileError("We couldn't open this CAD file.", 'The file may be damaged or contain only surfaces. Try uploading another file, or continue for a hand quote from Joel.');
+    }
+    els.parseStatus.hidden = false;
+    els.parseStatus.textContent = state.parseError + ' You can still send the file for a hand quote.';
+    updateEstimate();
+  }
+
+  async function handleFiles(fileList) {
+    if (processing) return;
+    var files = Array.prototype.slice.call(fileList || []);
+    if (!files.length) return;
+    els.cadFile.value = '';
+    if (files.length > 1) {
+      showFileError('Choose one file at a time.', 'The estimator accepts one part per file.');
+      return;
+    }
+    await handleCadFile(files[0]);
+  }
+
+  async function handleCadFile(file) {
+    if (!file || processing) return;
+    var kind = ext(file.name);
+    var hadPart = pageState === 'loaded' || pageState === 'parse' || pageState === 'multi';
+    if (config.ALLOWED_CAD_EXT.indexOf(kind) === -1) {
+      showFileError("This file type isn't supported.", 'Upload a STEP (.step, .stp) or IGES (.iges, .igs) file.');
+      return;
+    }
+    if (file.size > config.MAX_CAD_BYTES) {
+      showFileError('This file is too big.', '"' + file.name + '" is ' + (file.size / 1024 / 1024).toFixed(1) + ' MB. The limit is 50 MB. Choose a smaller file or', 'contact');
+      return;
+    }
+    var prev = hadPart ? snapshotPart() : null;
+    var id = ++attemptId;
+    previousPart = prev;
+    processing = true;
+    clearFileError();
+    hide(els.parseStatus);
+
+    var header = '';
+    try {
+      header = await readHeader(file);
+    } catch (err) {
+      header = '';
+    }
+    if (id !== attemptId) return;
+    var badHeader = false;
+    if (file.size < 32) badHeader = true;
+    if ((kind === 'step' || kind === 'stp') && !looksLikeStep(header)) badHeader = true;
+    if ((kind === 'iges' || kind === 'igs') && !looksLikeIges(header) && header.indexOf('S      1') === -1) {
+      if (header.charCodeAt(0) === 0xff || header.indexOf('%PDF') === 0 || header.indexOf('ISO-10303') === -1 && /[^\x09\x0a\x0d\x20-\x7e]/.test(header)) badHeader = true;
+    }
+    if (badHeader) {
+      // Same outcome as the earlier flow: the file is kept and can be sent for a hand quote.
+      state.file = file;
+      progressPct = 0;
+      processing = false;
+      showParseFailure(file, { message: 'The CAD file could not be opened.' }, false);
+      return;
+    }
+
+    progressPct = 0;
+    els.fileLabel.textContent = file.name;
+    setPageState('processing');
+    setProgress(0, 'read');
+    estimateSeq += 1;
+    if (estimateAbort) estimateAbort.abort();
+    lastPricedHtml = '';
+    renderEstimate({ calculating: true, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
+    warmPricing(false);
+
+    var buffer;
+    try {
+      buffer = await readFileWithProgress(file, id);
+    } catch (err) {
+      if (id !== attemptId) return;
+      state.file = file;
+      processing = false;
+      showParseFailure(file, { message: 'The CAD file could not be opened.' }, false);
+      return;
+    }
+    if (id !== attemptId) return;
+    setProgress(10, 'parse');
+
+    var out;
+    try {
+      try {
+        out = await runInWorker(buffer, kind, id);
+      } catch (workerErr) {
+        if (!(workerErr && workerErr.fallback)) throw workerErr;
+        if (id !== attemptId) return;
+        out = await runOnMainThread(file);
+        if (id !== attemptId) return;
+        setProgress(80, 'preview');
+      }
+    } catch (err) {
+      if (id !== attemptId) return;
+      state.file = file;
+      processing = false;
+      showParseFailure(file, err, !!(err && err.readerFailed));
+      return;
+    }
+    if (id !== attemptId) return;
+
+    state.file = file;
+    state.parseFailed = false;
+    state.multiBody = false;
+    state.parseError = '';
+    state.measurements = out.measurements;
+    state.looksRound = !!(out.suggestion && out.suggestion.isRound);
+    state.process = 'milling';
+    lastMeshes = out.meshes;
+    els.processReason.textContent = state.looksRound
+      ? 'This part looks round, so it needs a hand quote. Continue and send it to Joel with Request a Quote.'
+      : '';
+    setProgress(85, 'price');
+
+    var estimate;
+    try {
+      estimate = await priceForProgress();
+    } catch (err) {
+      estimate = null;
+    }
+    if (id !== attemptId) return;
+    finishProcessingSoon(id, function () {
+      els.fileLabel.textContent = file.name;
+      setPageState('loaded');
+      renderMeasures();
+      showMeshes(out.meshes, out.measurements);
+      if (viewer && viewer.resize) viewer.resize();
+      if (estimate) renderEstimate(estimate);
+      else updateEstimate();
+      previousPart = null;
+    });
+  }
+
+  // Runs the existing pricing request and returns the estimate without rendering it,
+  // so the progress dial stays visible until the first result arrives.
+  function priceForProgress() {
+    var manualMaterial = manualMaterialEstimateSilent();
+    if (manualMaterial) return Promise.resolve(manualMaterial);
+    if (state.multiBody) return Promise.resolve({ multiBody: true, calculating: false, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
+    var seq = ++estimateSeq;
+    var payload = pricingRequestBody();
+    var cacheKey = priceCacheKey(payload);
+    if (priceCache[cacheKey]) return Promise.resolve(priceCache[cacheKey]);
+    var endpoint = pricingEndpoint();
+    if (!endpoint) {
+      var host = window.location.hostname;
+      if (host !== 'localhost' && host !== '127.0.0.1') return Promise.resolve(fallbackEstimate());
+      return loadPreviewMock().then(function (ready) {
+        if (!ready) return fallbackEstimate();
+        var mockEstimate = normalizePricingResponse(window.GCP_FAKE_PRICING.fakePrice(payload));
+        priceCache[cacheKey] = mockEstimate;
+        return mockEstimate;
+      });
+    }
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    estimateAbort = controller;
+    var timer = setTimeout(function () { if (controller) controller.abort(); }, config.PRICING_TIMEOUT_MS || 15000);
+    return fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      signal: controller ? controller.signal : undefined
+    }).then(function (response) {
+      if (!response.ok) throw new Error('Pricing request failed');
+      return response.json();
+    }).then(function (data) {
+      var estimate = normalizePricingResponse(data);
+      if (!estimate.unavailable) priceCache[cacheKey] = estimate;
+      return estimate;
+    }).catch(function () {
+      return fallbackEstimate();
+    }).then(function (estimate) {
+      clearTimeout(timer);
+      if (estimateAbort === controller) estimateAbort = null;
+      return estimate;
+    });
+  }
+
+  function manualMaterialEstimateSilent() {
+    if (config.ENABLED_MATERIALS.indexOf(state.materialId) !== -1) return null;
+    return { manual: true, reasons: ['material_on_request'], messages: [], quantity: state.quantity, current: null, breaks: [] };
+  }
+
+  function cancelProcessing() {
+    if (!processing) return;
+    var prev = previousPart;
+    attemptId += 1;
+    processing = false;
+    stopWorker();
+    estimateSeq += 1;
+    if (estimateAbort) estimateAbort.abort();
+    previousPart = null;
+    if (prev) restorePart(prev);
+    else resetToUpload();
   }
 
   function buildPayload(estimate) {
@@ -1152,8 +1611,6 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   function showConfirmation(payload, estimate) {
     var summary = estimateSummaryText(estimate);
-    els.uploadStage.hidden = true;
-    els.wizardStage.hidden = true;
     els.confirmStage.hidden = false;
     document.getElementById('estimate-summary').textContent = summary;
     document.getElementById('copy-status').hidden = true;
@@ -1200,11 +1657,25 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   async function submitDraft(event) {
     event.preventDefault();
-    if (!validateContact()) return;
-    if (needsDrawing() && !state.drawing) {
-      goToStep(3);
-      setError(els.drawingError, 'Attach a drawing PDF for the dimensional inspection report or FAI.');
+    if (pageState !== 'loaded' && pageState !== 'parse') return;
+    var qty = parseInt(els.quantity.value, 10);
+    if (!qty || qty < 1 || qty > 100000) {
+      els.quantity.setAttribute('aria-invalid', 'true');
+      els.quantity.focus();
       return;
+    }
+    els.quantity.removeAttribute('aria-invalid');
+    state.quantity = qty;
+    if (needsDrawing() && !state.drawing) {
+      els.drawingField.hidden = false;
+      setError(els.drawingError, 'Attach a drawing PDF for the dimensional inspection report or FAI.');
+      els.drawingFile.focus();
+      return;
+    }
+    if (!validateContact()) return;
+    var totalBytes = (state.itarCui === 'yes' ? 0 : (state.file ? state.file.size : 0)) + (state.drawing ? state.drawing.size : 0);
+    if (state.itarCui !== 'yes' && totalBytes > (config.MAX_SUBMIT_BYTES || 15 * 1024 * 1024)) {
+      showFileError('These files are over the 15 MB upload limit.', 'Use Request a Quote and attach a smaller file, or email Joel.');
     }
     var estimate = await waitForEstimate();
     var payload = buildPayload(estimate);
@@ -1353,6 +1824,10 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   function bind() {
     renderChoices();
     goToStep(0);
+    setPageState('empty');
+    clearDefaultSelection();
+    renderMeasures();
+    renderEstimate({ empty: true, manual: false, reasons: [], messages: [], quantity: state.quantity, current: null, breaks: [] });
 
     ['dragenter', 'dragover'].forEach(function (ev) {
       els.dropzone.addEventListener(ev, function (e) {
@@ -1367,16 +1842,35 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       });
     });
     els.dropzone.addEventListener('drop', function (e) {
-      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
-        handleCadFile(e.dataTransfer.files[0]);
-      }
+      if (e.dataTransfer && e.dataTransfer.files) handleFiles(e.dataTransfer.files);
+    });
+    // Dropping onto the viewer after a part is loaded replaces it.
+    ['dragover', 'drop'].forEach(function (ev) {
+      el('viewer-area').addEventListener(ev, function (e) {
+        if (e.target === els.dropzone || els.dropzone.contains(e.target)) return;
+        e.preventDefault();
+        if (ev === 'drop' && e.dataTransfer && e.dataTransfer.files) handleFiles(e.dataTransfer.files);
+      });
     });
     els.cadFile.addEventListener('change', function () {
-      if (els.cadFile.files && els.cadFile.files[0]) handleCadFile(els.cadFile.files[0]);
+      if (els.cadFile.files && els.cadFile.files.length) handleFiles(els.cadFile.files);
+      els.cadFile.value = '';
     });
-    document.getElementById('replace-file').addEventListener('click', resetToUpload);
+    document.getElementById('replace-file').addEventListener('click', function () { els.cadFile.click(); });
+    document.getElementById('browse-files').addEventListener('click', function () { els.cadFile.click(); });
+    document.getElementById('choose-another').addEventListener('click', function () { els.cadFile.click(); });
+    document.getElementById('cancel-processing').addEventListener('click', cancelProcessing);
+    document.getElementById('review-continue').addEventListener('click', function () {
+      document.getElementById('wizard-form').requestSubmit();
+    });
+    document.getElementById('edit-estimate').addEventListener('click', function () {
+      els.confirmStage.hidden = true;
+      var target = document.getElementById('options-title');
+      if (target) target.scrollIntoView({ block: 'start' });
+    });
     document.getElementById('start-over').addEventListener('click', function () {
       document.getElementById('wizard-form').reset();
+      defaultsApplied = false;
       state.materialId = 'al-6061';
       state.tolerance = 'standard';
       applyFinish('as-machined');
@@ -1388,6 +1882,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       state.process = 'milling';
       resetToUpload();
       renderChoices();
+      clearDefaultSelection();
+      window.scrollTo(0, 0);
     });
 
     document.querySelectorAll('input[name="tolerance"]').forEach(function (input) {
@@ -1436,13 +1932,16 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       els.drawingOk.hidden = false;
       els.drawingOk.textContent = file.name + ' attached.';
     });
-    els.quantity.addEventListener('input', function () {
+    function updateQuantity(force) {
       var qty = parseInt(els.quantity.value, 10);
       if (qty >= 1 && qty <= 100000) {
+        var changed = state.quantity !== qty;
         state.quantity = qty;
-        updateEstimate();
+        if (force || changed) updateEstimate();
       }
-    });
+    }
+    els.quantity.addEventListener('input', function () { updateQuantity(true); });
+    els.quantity.addEventListener('change', function () { updateQuantity(false); });
     document.querySelectorAll('input[name="leadTime"]').forEach(function (input) {
       input.addEventListener('change', function () {
         state.leadTime = input.value;
