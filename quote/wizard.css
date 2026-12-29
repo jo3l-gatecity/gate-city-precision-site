@@ -586,7 +586,18 @@
 .one-page .choice { display: flex; align-items: center; gap: 8px; }
 .one-page select { width: 100%; min-width: 0; background: #101418; border: 1px solid rgba(236,241,245,.25); border-radius: 2px; padding: 9px 10px; min-height: 40px; font-size: 14px; color: var(--text); }
 .op-qty { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.op-qty input { width: 80px; flex: 0 0 90px; }
+.op-qty input {
+  box-sizing: border-box;
+  width: 90px;
+  flex: 0 0 90px;
+  min-height: 2.5rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid rgba(236, 241, 245, 0.2);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  color-scheme: dark;
+}
 .op-qty .qty-breaks { display: flex; gap: 6px; margin: 0; }
 .op-lead { border: 1px dashed rgba(240,194,122,.4); padding: 11px; margin: 11px 0 0; background: rgba(240,194,122,.035); }
 .op-lead legend { font-size: 13px; font-weight: 700; padding: 0 4px; }
@@ -622,4 +633,43 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .op-dial svg circle { transition: none; }
+}
+
+.op-size-warning { border: 1px solid rgba(240,194,122,.7); background: rgba(240,194,122,.1); color: #f6dfb8; padding: 13px; margin: 12px 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.op-size-warning p { margin: 0; }
+.op-size-warning p + p { margin-top: 6px; }
+.op-size-warning a, #submit-error a { color: var(--accent); text-decoration: underline; }
+.one-page #review-continue:disabled,
+.one-page #review-continue:disabled:hover {
+  background: #252c33;
+  color: #929da7;
+  border: 1px solid #3b4650;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.op-mobile-bar { display: none; }
+@media (max-width: 760px) {
+  .one-page input#quantity { font-size: 16px; min-height: 44px; }
+  .op-mobile-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    min-height: 52px;
+    padding: 8px 14px calc(8px + env(safe-area-inset-bottom, 0px));
+    border: 0;
+    border-top: 1px solid rgba(240,194,122,.55);
+    background: #171e26;
+    color: var(--text);
+    font: 600 14px/1.2 system-ui, sans-serif;
+    box-shadow: 0 -6px 18px rgba(0,0,0,.3);
+    cursor: pointer;
+  }
+  .op-mobile-bar-action { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+  body.has-mobile-bar { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
 }

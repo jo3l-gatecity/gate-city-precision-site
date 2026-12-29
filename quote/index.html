@@ -105,6 +105,7 @@
                 <p class="viewer-hint" id="viewer-hint" hidden><span class="op-desktop-copy">Drag to orbit · scroll to zoom</span><span class="op-phone-copy">Drag to orbit · pinch to zoom</span></p>
               </div>
               <div class="file-error op-error" id="upload-error" role="alert" hidden></div>
+              <div class="op-size-warning" id="size-warning" role="status" hidden></div>
               <p class="parse-status" id="parse-status" hidden></p>
               <dl class="measure-list op-measures" id="measure-list">
                 <div><dt>Size (L × W × H)</dt><dd>—</dd></div>
@@ -247,6 +248,7 @@
       <section class="confirm-stage op-confirm" id="confirm-stage" hidden aria-labelledby="confirm-heading">
         <h2 id="confirm-heading">Estimate ready</h2>
         <p id="confirm-lead">This estimate has not been sent to Joel yet.</p>
+        <div class="op-size-warning" id="review-size-warning" hidden></div>
         <pre class="estimate-summary" id="estimate-summary" tabindex="0"></pre>
         <div class="confirm-actions">
           <button type="button" class="button button-quiet" id="edit-estimate">Edit estimate</button>
@@ -268,6 +270,7 @@
       </section>
     </div>
   </main>
+  <button type="button" class="op-mobile-bar" id="mobile-estimate-bar" hidden><span id="mobile-estimate-price"></span><span aria-hidden="true">·</span><span class="op-mobile-bar-action">Review and continue</span></button>
 
   <footer class="site-footer">
     <div class="wrap footer-bar">

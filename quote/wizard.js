@@ -419,8 +419,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var html = '';
     var ready = pageState === 'loaded' || pageState === 'parse';
     if (!ready && !estimate.multiBody) {
-      var msg = pageState === 'processing' ? 'Your estimate will appear when the part is ready.' : '';
-      html = dashEstimate(msg);
+      html = dashEstimate('');
       setLeadTimeOptionText(pageState === 'processing' ? 'Lead time appears when the part is ready.' : 'Lead time appears after your part is analyzed.');
       els.estimateBody.innerHTML = html;
       updateReviewButton();
@@ -804,13 +803,16 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var camera = new THREE.PerspectiveCamera(45, 1, 0.01, 5000);
     var controls = new OrbitControls(camera, els.canvas);
     controls.enableDamping = true;
-    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
-    var key = new THREE.DirectionalLight(0xfff1d6, 1.05);
-    key.position.set(4, 6, 8);
+    scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+    var key = new THREE.DirectionalLight(0xfff1d6, 2.6);
+    key.position.set(4, 6, 3);
     scene.add(key);
-    var fill = new THREE.DirectionalLight(0x9bb4c8, 0.45);
+    var fill = new THREE.DirectionalLight(0x9bb4c8, 0.25);
     fill.position.set(-6, -2, -4);
     scene.add(fill);
+    var rim = new THREE.DirectionalLight(0xffffff, 0.9);
+    rim.position.set(-4, 3, -5);
+    scene.add(rim);
     var group = new THREE.Group();
     scene.add(group);
 
@@ -870,7 +872,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       geometry.setIndex(mesh.index.array);
       var material = new THREE.MeshStandardMaterial({
         color: 0xb7c2cb,
-        metalness: 0.35,
+        metalness: 0.15,
         roughness: 0.45
       });
       view.group.add(new THREE.Mesh(geometry, material));
@@ -1094,6 +1096,73 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     renderQtyPressed();
   }
 
+  var pendingCadFile = null;
+  var LARGE_CAD_WARNING = "This file is over 15 MB. You'll still get an estimate, but we'll ask you to email the file when you send it.";
+  var LARGE_COMBINED_WARNING = "Your CAD file and drawing are over 15 MB together. You'll still get an estimate, but we'll ask you to email the files when you send it.";
+
+  function sizeWarning(file, itar) {
+    var limit = config.MAX_SUBMIT_BYTES || 15 * 1024 * 1024;
+    if (itar === 'yes' || !file) return '';
+    if (file.size > limit) return LARGE_CAD_WARNING;
+    var total = file.size + (state.drawing ? state.drawing.size : 0);
+    return total > limit ? LARGE_COMBINED_WARNING : '';
+  }
+
+  function appendEmailInstructions(box, prefix) {
+    box.appendChild(document.createTextNode(prefix));
+    var a = document.createElement('a');
+    a.href = 'mailto:joel@gatecityprecision.com';
+    a.textContent = 'joel@gatecityprecision.com';
+    box.appendChild(a);
+  }
+
+  function fillSizeWarning(box, warning, review) {
+    if (!box) return;
+    var key = warning + '|' + (review ? 'review' : 'viewer') + '|' + (state.drawing ? 'drawing' : '');
+    if (box.getAttribute('data-content') === key) {
+      box.hidden = !warning;
+      return;
+    }
+    box.setAttribute('data-content', key);
+    box.textContent = '';
+    box.hidden = !warning;
+    if (!warning) return;
+    if (!review) {
+      box.textContent = warning;
+      return;
+    }
+    var p = document.createElement('p');
+    p.textContent = warning;
+    box.appendChild(p);
+    var detail = document.createElement('p');
+    appendEmailInstructions(detail, "This request can't be sent through the website. Click Copy estimate, then email the estimate and your " + (state.drawing ? 'files' : 'file') + ' to ');
+    detail.appendChild(document.createTextNode('.'));
+    box.appendChild(detail);
+  }
+
+  function updateSizeWarnings() {
+    var file = pageState === 'empty' ? null : (pageState === 'processing' ? pendingCadFile : state.file);
+    fillSizeWarning(el('size-warning'), sizeWarning(file, state.itarCui), false);
+  }
+
+  function updateMobileBar() {
+    var bar = el('mobile-estimate-bar');
+    if (!bar) return;
+    var est = lastEstimate || {};
+    var ready = (pageState === 'loaded' || pageState === 'parse') && !est.multiBody;
+    var label = '';
+    if (ready) {
+      if (est.calculating) label = 'Updating estimate…';
+      else if (est.manual) label = est.unavailable ? 'Price not available' : 'Hand quote';
+      else if (est.current) label = money(estimatedPrice(est.current, est.quantity).each) + ' per part';
+    }
+    var confirm = el('confirm-stage');
+    var show = !!label && (!confirm || confirm.hidden);
+    bar.hidden = !show;
+    document.body.classList.toggle('has-mobile-bar', show);
+    if (label) el('mobile-estimate-price').textContent = label;
+  }
+
   function updateReviewButton() {
     var btn = el('review-continue');
     var hint = el('review-hint');
@@ -1107,6 +1176,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     else if (pageState === 'multi') hint.textContent = 'Choose one part per file to continue.';
     else hint.textContent = '';
     hint.hidden = !hint.textContent;
+    updateSizeWarnings();
+    updateMobileBar();
   }
 
   function snapshotPart() {
@@ -1303,7 +1374,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var kind = ext(file.name);
     var hadPart = pageState === 'loaded' || pageState === 'parse' || pageState === 'multi';
     if (config.ALLOWED_CAD_EXT.indexOf(kind) === -1) {
-      showFileError("This file type isn't supported.", 'Upload a STEP (.step, .stp) or IGES (.iges, .igs) file.');
+      showFileError('Please upload a STEP file (.step or .stp) or an IGES file (.iges or .igs).', '');
       return;
     }
     if (file.size > config.MAX_CAD_BYTES) {
@@ -1340,6 +1411,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     }
 
     progressPct = 0;
+    pendingCadFile = file;
     els.fileLabel.textContent = file.name;
     setPageState('processing');
     setProgress(0, 'read');
@@ -1612,6 +1684,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
   function showConfirmation(payload, estimate) {
     var summary = estimateSummaryText(estimate);
     els.confirmStage.hidden = false;
+    fillSizeWarning(el('review-size-warning'), sizeWarning(state.file, state.itarCui), true);
+    updateMobileBar();
     document.getElementById('estimate-summary').textContent = summary;
     document.getElementById('copy-status').hidden = true;
     document.getElementById('submit-error').hidden = true;
@@ -1673,10 +1747,6 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       return;
     }
     if (!validateContact()) return;
-    var totalBytes = (state.itarCui === 'yes' ? 0 : (state.file ? state.file.size : 0)) + (state.drawing ? state.drawing.size : 0);
-    if (state.itarCui !== 'yes' && totalBytes > (config.MAX_SUBMIT_BYTES || 15 * 1024 * 1024)) {
-      showFileError('These files are over the 15 MB upload limit.', 'Use Request a Quote and attach a smaller file, or email Joel.');
-    }
     var estimate = await waitForEstimate();
     var payload = buildPayload(estimate);
     showConfirmation(payload, estimate);
@@ -1729,7 +1799,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       });
     }
     if (total > (config.MAX_SUBMIT_BYTES || 15 * 1024 * 1024)) {
-      throw new Error('The files are over the 15 MB upload limit. Use Request a Quote and attach a smaller file, or email Joel.');
+      var sizeError = new Error("Your quote request wasn't sent because " + (state.drawing ? 'the files are' : 'the file is') + " over the 15 MB limit. Click Copy estimate, then email the estimate and your " + (state.drawing ? 'files' : 'file') + " to joel@gatecityprecision.com.");
+      sizeError.sizeLimit = true;
+      throw sizeError;
     }
     var material = config.MATERIALS.concat(config.OTHER_MATERIAL || []).filter(function (m) { return m.id === state.materialId; })[0];
     var summary = document.getElementById('estimate-summary').textContent;
@@ -1811,11 +1883,19 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       document.getElementById('request-quote').hidden = true;
       document.getElementById('handoff-note').hidden = true;
       document.getElementById('send-to-joel').hidden = true;
+      document.getElementById('review-size-warning').hidden = true;
       document.getElementById('sent-confirm').hidden = false;
       document.getElementById('confirm-heading').textContent = 'Sent to Joel';
     } catch (err) {
       var timedOut = err && err.name === 'AbortError';
-      showSubmitError(timedOut
+      if (err && err.sizeLimit) {
+        var errorBox = document.getElementById('submit-error');
+        var parts = err.message.split('joel@gatecityprecision.com');
+        showSubmitError(err.message);
+        errorBox.textContent = '';
+        appendEmailInstructions(errorBox, parts[0]);
+        errorBox.appendChild(document.createTextNode(parts[1] || ''));
+      } else showSubmitError(timedOut
         ? 'The request timed out and was not confirmed. Use Send to Joel with Request a Quote, or try again.'
         : ((err && err.message) || 'The quote request could not be sent.') + ' Use Send to Joel with Request a Quote.');
     }
@@ -1863,8 +1943,19 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     document.getElementById('review-continue').addEventListener('click', function () {
       document.getElementById('wizard-form').requestSubmit();
     });
+    document.getElementById('mobile-estimate-bar').addEventListener('click', function () {
+      var panel = document.getElementById('estimate-panel');
+      var header = document.querySelector('.site-header');
+      var offset = (header ? header.getBoundingClientRect().height : 0) + 12;
+      var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.scrollTo({ top: Math.max(0, panel.getBoundingClientRect().top + window.scrollY - offset), behavior: reduced ? 'auto' : 'smooth' });
+      var heading = document.getElementById('estimate-heading');
+      heading.setAttribute('tabindex', '-1');
+      heading.focus({ preventScroll: true });
+    });
     document.getElementById('edit-estimate').addEventListener('click', function () {
       els.confirmStage.hidden = true;
+      updateMobileBar();
       var target = document.getElementById('options-title');
       if (target) target.scrollIntoView({ block: 'start' });
     });
@@ -1915,6 +2006,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     els.drawingFile.addEventListener('change', function () {
       var file = els.drawingFile.files && els.drawingFile.files[0];
       state.drawing = null;
+      updateSizeWarnings();
       hide(els.drawingOk);
       if (!file) return;
       if (ext(file.name) !== 'pdf') {
@@ -1929,6 +2021,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       }
       hide(els.drawingError);
       state.drawing = file;
+      updateSizeWarnings();
       els.drawingOk.hidden = false;
       els.drawingOk.textContent = file.name + ' attached.';
     });
@@ -1952,6 +2045,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       input.addEventListener('change', function () {
         state.itarCui = input.value;
         els.itarBlock.hidden = input.value !== 'yes';
+        updateSizeWarnings();
         updateEstimate();
       });
     });

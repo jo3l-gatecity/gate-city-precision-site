@@ -151,7 +151,7 @@ async function runViewport(browser, width, height, tag) {
   await reset(page);
   await upload(page, path.join(FIXTURES, 'photo.jpg'));
   err = await text(page, '#upload-error');
-  record(tag + ' jpg rejected', /file type isn.t supported/i.test(err), err);
+  record(tag + ' jpg rejected', err === 'Please upload a STEP file (.step or .stp) or an IGES file (.iges or .igs).', err);
 
   await reset(page);
   await upload(page, path.join(FIXTURES, 'renamed_photo.step'));
@@ -467,14 +467,19 @@ async function runViewport(browser, width, height, tag) {
   await reset(page);
   await upload(page, bigPath);
   await waitEstimate(page);
+  const largeWarning = "This file is over 15 MB. You'll still get an estimate, but we'll ask you to email the file when you send it.";
+  const viewerWarning = await page.$eval('#size-warning', (el) => el.hidden ? '' : el.textContent);
+  record(tag + ' large file warning after upload', viewerWarning === largeWarning, viewerWarning);
   for (let i = 0; i < 5; i++) await clickNext(page);
   await fillContact(page);
   await clickSel(page, '#review-continue');
   await page.waitForSelector('#confirm-stage:not([hidden])');
+  const reviewWarning = await page.$eval('#review-size-warning', (el) => el.hidden ? '' : el.textContent);
+  record(tag + ' large file warning on review', reviewWarning.includes(largeWarning) && reviewWarning.includes('joel@gatecityprecision.com'), reviewWarning);
   await clickSel(page, '#request-quote');
   await page.waitForFunction(() => !document.getElementById('submit-error').hidden, { timeout: 15000 });
   const bigText = await text(page, '#submit-error');
-  record(tag + ' large file is rejected before a live submit', /15 MB/.test(bigText) && /Request a Quote/.test(bigText), bigText);
+  record(tag + ' large file is rejected before a live submit', /15 MB/.test(bigText) && /email .* to joel@gatecityprecision\.com/.test(bigText), bigText);
 
   await reset(page);
   await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
