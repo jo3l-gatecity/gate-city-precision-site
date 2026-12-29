@@ -458,6 +458,28 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     };
   }
 
+  function timingMeasurementFields(measurements) {
+    var t = measurements && measurements.timing;
+    if (!t || !Array.isArray(t.holes)) return null;
+    function num(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
+    return {
+      holes: t.holes.slice(0, 500).map(function (h) {
+        return {
+          diameterIn: num(h.diameterIn),
+          depthIn: num(h.depthIn),
+          through: !!h.through,
+          axis: Array.isArray(h.axis) ? h.axis.map(Number) : null
+        };
+      }),
+      minFeatureWidthIn: num(t.minFeatureWidthIn),
+      minInsideCornerRadiusIn: num(t.minInsideCornerRadiusIn),
+      wallAreaIn2: num(t.wallAreaIn2),
+      wallHeightIn: num(t.wallHeightIn),
+      floorAreaIn2: num(t.floorAreaIn2),
+      edgeLengthIn: num(t.edgeLengthIn)
+    };
+  }
+
   function pricingRequestBody() {
     var options = currentOptions();
     var body = {
@@ -492,6 +514,10 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       leadTime: options.leadTime,
       itarCui: options.itarCui || ''
     };
+    // Optional geometry for machine-time estimates on the private pricing service.
+    // Measurements only. Older pricing versions ignore fields they do not know.
+    var timing = timingMeasurementFields(options.measurements);
+    if (timing && !options.parseFailed) body.timingMeasurements = timing;
     var sides = sideDetectionFields(options.measurements);
     if (sides && sides.detectionFailed && !options.parseFailed) {
       body.detectionFailed = true;

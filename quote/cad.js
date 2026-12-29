@@ -544,6 +544,13 @@
     var roundGuess = roundPartCheck({ bboxIn: bboxIn, vertices: vertices, sides: sides, has_3d_surfacing: false });
     if (roundGuess.isRound) setupAxes = null;
     var surfacing = classifyMeshes(meshes, settings, cosmeticByMesh, setupAxes);
+    var timing = null;
+    try {
+      timing = measureTimingFeatures(meshes);
+    } catch (err) {
+      // Timing measurements are optional; pricing falls back when they are missing.
+      timing = null;
+    }
     return {
       sides: sides,
       bboxIn: bboxIn,
@@ -564,7 +571,8 @@
       wall_area_in2: surfacing.wall_area_in2,
       planar_faces: surfacing.planar_faces,
       wall_faces: surfacing.wall_faces,
-      freeform_faces: surfacing.freeform_faces
+      freeform_faces: surfacing.freeform_faces,
+      timing: timing
     };
   }
 
@@ -1225,6 +1233,262 @@
     return best;
   }
 
+  // Returns the hole diameter when a planar floor f is the flat bottom of a drilled
+  // hole: every concave wall is an internal cylinder of one radius whose axis is
+  // parallel to the floor normal, and the floor's narrow width matches that diameter.
+  // Returns 0 otherwise (a real pocket floor).
+  function holeBottomDiameter(f, walls, faces, width) {
+    if (!walls.length || !f.avg) return 0;
+    var radius = null;
+    for (var i = 0; i < walls.length; i++) {
+      var w = faces[walls[i]];
+      if (w.planar) return 0;
+      var fit = cylinderFit(w);
+      if (!fit || !fit.axis || !(fit.radius > 1e-4)) return 0;
+      if (!internalCylinder(w, fit)) return 0;
+      if (Math.abs(vDot(fit.axis, f.avg)) < 0.999) return 0;
+      if (radius === null) radius = fit.radius;
+      else if (Math.abs(radius - fit.radius) > 0.002) return 0;
+    }
+    var diameter = radius * 2;
+    if (Math.abs(width - diameter) > Math.max(0.004, diameter * 0.05)) return 0;
+    // A hole bottom is round: its area is close to pi r^2. An annular counterbore
+    // floor is smaller, so allow down to a quarter of the circle.
+    var circle = Math.PI * radius * radius;
+    if (f.area > circle * 1.1 || f.area < circle * 0.25) return 0;
+    return diameter;
+  }
+
+  // ---------------------------------------------------------------- timing measurements
+  // Geometry the private pricing service uses for machine-time estimates. Only
+  // measurements are produced here; no rates, speeds, or prices.
+  function extentAlong(face, dir) {
+    var lo = Infinity, hi = -Infinity;
+    face.tris.forEach(function (t) {
+      t.P.forEach(function (p) {
+        var a = vDot(p, dir);
+        if (a < lo) lo = a;
+        if (a > hi) hi = a;
+      });
+    });
+    return hi - lo;
+  }
+
+  function round4(n) { return Math.round(n * 10000) / 10000; }
+
+  function measureTimingFeatures(meshes) {
+    var faces = buildFilterFaces(meshes);
+    var model = buildSideMesh(meshes);
+    var diag = Math.hypot(model.max[0] - model.min[0], model.max[1] - model.min[1], model.max[2] - model.min[2]) || 1;
+    var eps = Math.max(2e-4, diag * 2e-4);
+    var bbox = [0, 1, 2].map(function (k) { return model.max[k] - model.min[k]; });
+    var axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+    // Internal cylindrical faces, including walls the exporter split into halves.
+    var cyls = [];
+    faces.forEach(function (f) {
+      if (f.planar || f.spread < 25) return;
+      var fit = cylinderFit(f);
+      if (!fit || !fit.center || !fit.axis) return;
+      if (!internalCylinder(f, fit)) return;
+      var span = axialSpan(f, fit);
+      if (!(span.depth > 1e-5) || !(fit.radius > 1e-4)) return;
+      var ang = f.area / (fit.radius * span.depth) * 180 / Math.PI;
+      cyls.push({ id: f.id, radius: fit.radius, axis: fit.axis, center: fit.center, lo: span.lo, hi: span.hi, ang: ang });
+    });
+    function axialRange(q, refAxis) {
+      var s = vDot(q.axis, refAxis) >= 0 ? 1 : -1;
+      return s > 0 ? [q.lo, q.hi] : [-q.hi, -q.lo];
+    }
+    function overlaps(g, b) {
+      var br = axialRange(b, g[0].axis);
+      var glo = Infinity, ghi = -Infinity;
+      g.forEach(function (q) {
+        var qr = axialRange(q, g[0].axis);
+        if (qr[0] < glo) glo = qr[0];
+        if (qr[1] > ghi) ghi = qr[1];
+      });
+      return !(br[1] < glo - 0.01 || br[0] > ghi + 0.01);
+    }
+    var groups = [];
+    var used = {};
+    cyls.forEach(function (a, i) {
+      if (used[i]) return;
+      used[i] = true;
+      var g = [a];
+      var grew = true;
+      while (grew) {
+        grew = false;
+        cyls.forEach(function (b, j) {
+          if (used[j]) return;
+          if (Math.abs(a.radius - b.radius) > 0.002) return;
+          if (Math.abs(vDot(a.axis, b.axis)) < 0.999) return;
+          if (axisDistance(a, b) > 0.01) return;
+          if (!overlaps(g, b)) return;
+          used[j] = true;
+          g.push(b);
+          grew = true;
+        });
+      }
+      groups.push(g);
+    });
+
+    var holes = [];
+    var featureWidths = [];
+    var cornerRadii = [];
+    groups.forEach(function (g) {
+      var ang = g.reduce(function (sum, q) { return sum + q.ang; }, 0);
+      var diameter = g[0].radius * 2;
+      var lo = Infinity, hi = -Infinity;
+      g.forEach(function (q) {
+        var qr = axialRange(q, g[0].axis);
+        if (qr[0] < lo) lo = qr[0];
+        if (qr[1] > hi) hi = qr[1];
+      });
+      if (ang >= 250) {
+        holes.push({ diameter: diameter, axis: g[0].axis, center: g[0].center, lo: lo, hi: hi });
+      } else if (ang >= 140) {
+        // Half cylinder: rounded end of a slot. Its diameter is the slot width.
+        featureWidths.push(diameter);
+      } else if (ang >= 30) {
+        // Quarter cylinder or arc: inside corner radius.
+        cornerRadii.push(g[0].radius);
+      }
+    });
+    // Merge coaxial pieces of the same hole diameter that meet end to end.
+    var merged = [];
+    holes.forEach(function (h) {
+      var target = null;
+      merged.forEach(function (m) {
+        if (target) return;
+        if (Math.abs(m.diameter - h.diameter) > 0.002) return;
+        if (Math.abs(vDot(m.axis, h.axis)) < 0.999) return;
+        if (axisDistance(m, h) > 0.01) return;
+        var hr = axialRange(h, m.axis);
+        if (hr[1] < m.lo - 0.005 || hr[0] > m.hi + 0.005) return;
+        target = m;
+        m.lo = Math.min(m.lo, hr[0]);
+        m.hi = Math.max(m.hi, hr[1]);
+      });
+      if (!target) merged.push(h);
+    });
+    holes = merged;
+
+    // Open past an end when a ray from the hole axis just beyond that end hits nothing.
+    function openAlong(h, sign) {
+      var end = sign > 0 ? h.hi : h.lo;
+      var dir = [h.axis[0] * sign, h.axis[1] * sign, h.axis[2] * sign];
+      var base = vDot(h.center, h.axis);
+      var origin = [0, 1, 2].map(function (k) { return h.center[k] + h.axis[k] * (end - base) + dir[k] * eps * 2; });
+      return rayHitAny(model, origin, dir, eps) === Infinity;
+    }
+    var holeList = holes.map(function (h) {
+      return {
+        diameterIn: round4(h.diameter),
+        depthIn: round4(h.hi - h.lo),
+        through: !!(openAlong(h, -1) && openAlong(h, 1)),
+        axis: h.axis.map(function (x) { return Math.round(x * 1000) / 1000; })
+      };
+    }).filter(function (h) { return h.depthIn > 0.001; });
+
+    // Pocket and slot floors: planar floor, at least two concave walls, open above.
+    faces.forEach(function (f) {
+      if (!f.planar || !f.avg || f.area < 0.002) return;
+      var walls = f.adj.filter(function (j) {
+        var edges = sharedBoundaryEdges(f, faces[j]);
+        return edges.some(function (e) { return edgeConcave(f, faces[j], e); });
+      });
+      if (walls.length < 2) return;
+      // Angled floors (chamfers, countersinks) are not pockets that limit the roughing tool.
+      if (Math.max(Math.abs(f.avg[0]), Math.abs(f.avg[1]), Math.abs(f.avg[2])) < 0.985) return;
+      var c = faceCentroid(f);
+      if (!c) return;
+      var start = [c.p[0] + f.avg[0] * 0.002, c.p[1] + f.avg[1] * 0.002, c.p[2] + f.avg[2] * 0.002];
+      if (rayHitAny(model, start, f.avg, eps) !== Infinity) return;
+      var width = planeMinWidth(f, f.avg);
+      if (holeBottomDiameter(f, walls, faces, width)) return;
+      if (width > 0.01) featureWidths.push(width);
+    });
+    cornerRadii.forEach(function (r) { if (r > 0.005) featureWidths.push(r * 2); });
+    var minFeature = featureWidths.length ? Math.min.apply(null, featureWidths) : null;
+
+    // Walls and floors. Planar faces normal to the thinnest bounding-box axis are
+    // floors; other planar faces are walls (small angled edge breaks excluded).
+    // Curved faces whose normals stay perpendicular to one axis are walls.
+    var thin = 0;
+    for (var t2 = 1; t2 < 3; t2++) if (bbox[t2] < bbox[thin]) thin = t2;
+    var floorArea = 0, wallArea = 0, wallHeight = 0;
+    faces.forEach(function (f) {
+      if (!(f.area > 1e-6)) return;
+      if (f.planar) {
+        var n = f.avg;
+        if (Math.abs(n[thin]) > 0.985) { floorArea += f.area; return; }
+        var axisAligned = Math.max(Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])) > 0.985;
+        if (!axisAligned && f.stripWidth <= 0.03) return;
+        wallArea += f.area;
+        var hgt;
+        if (Math.abs(n[thin]) < 0.1) {
+          hgt = extentAlong(f, axes[thin]);
+        } else {
+          hgt = Math.min(extentAlong(f, axes[(thin + 1) % 3]), extentAlong(f, axes[(thin + 2) % 3]));
+        }
+        if (hgt > wallHeight) wallHeight = hgt;
+        return;
+      }
+      var wallAxis = -1;
+      for (var b = 0; b < 3 && wallAxis < 0; b++) {
+        var ok = f.tris.every(function (t) { return !t.n || Math.abs(t.n[b]) <= 0.05; });
+        if (ok) wallAxis = b;
+      }
+      // Only cylindrical walls; freeform surfaces are finished by surfacing passes.
+      var wallFit = wallAxis >= 0 ? cylinderFit(f) : null;
+      // Only cylindrical walls; freeform surfaces are finished by surfacing passes.
+      // A very large radius (gently curved surface) is surfacing, not a wall.
+      if (wallAxis >= 0 && (!wallFit || wallFit.radius > 1.0)) wallAxis = -1;
+      if (wallAxis >= 0) {
+        wallArea += f.area;
+        var h2 = extentAlong(f, axes[wallAxis]);
+        if (h2 > wallHeight) wallHeight = h2;
+      }
+    });
+
+    // Edge length for chamfer/deburr: convex edges between faces that meet at an angle.
+    var owners = new Map();
+    faces.forEach(function (f) {
+      f.edges.forEach(function (e, k) {
+        if (e.count !== 1) return;
+        if (!owners.has(k)) owners.set(k, []);
+        owners.get(k).push(f.id);
+      });
+    });
+    var edgeLength = 0;
+    owners.forEach(function (ids) {
+      if (ids.length !== 2) return;
+      var a = faces[ids[0]], b = faces[ids[1]];
+      var e = a.edges.get(Array.from(a.edges.keys()).find(function (k) { return b.edges.has(k) && a.edges.get(k).count === 1 && b.edges.get(k).count === 1; }));
+      if (!e) return;
+      var ta = triangleOnEdge(a, e), tb = triangleOnEdge(b, e);
+      if (!ta || !tb) return;
+      if (vDot(ta.n, tb.n) > 0.999) return;
+      var pa = otherPoint(ta, e), pb = otherPoint(tb, e);
+      if (!pa || !pb) return;
+      var concave = vDot(ta.n, vSub(pb, pa)) > 1e-6 || vDot(tb.n, vSub(pa, pb)) > 1e-6;
+      if (concave) return;
+      edgeLength += e.len;
+    });
+
+    return {
+      holes: holeList,
+      holeCount: holeList.length,
+      minFeatureWidthIn: minFeature == null ? null : round4(minFeature),
+      minInsideCornerRadiusIn: cornerRadii.length ? round4(Math.min.apply(null, cornerRadii)) : null,
+      wallAreaIn2: round4(wallArea),
+      wallHeightIn: round4(wallHeight),
+      floorAreaIn2: round4(floorArea),
+      edgeLengthIn: round4(edgeLength)
+    };
+  }
+
   function detectDeepFeatures(meshes, cfg) {
     var faces = buildFilterFaces(meshes);
     var model = buildSideMesh(meshes);
@@ -1295,6 +1559,15 @@
       var width = planeMinWidth(f, f.avg);
       if (!(width > 1e-4) || !(depth < Infinity)) return;
       var ratio = depth / width;
+      // A flat-bottomed drilled hole whose cylindrical wall the exporter split into
+      // two or more faces looks like a pocket floor with two concave walls. Judge it
+      // by the hole rule (depth / diameter) instead of the pocket rule.
+      var holeBottom = holeBottomDiameter(f, walls, faces, width);
+      if (holeBottom) {
+        var holeRatio = depth / holeBottom;
+        if (holeRatio > cfg.holeMaxDepthToDiameter) flags.push({ kind: 'hole', faces: [f.id], diameter: holeBottom, depth: depth, ratio: holeRatio });
+        return;
+      }
       if (ratio > cfg.pocketMaxDepthToWidth) flags.push({ kind: 'pocket', faces: [f.id], width: width, depth: depth, ratio: ratio });
     });
     return { review: flags.length > 0, flags: flags };
