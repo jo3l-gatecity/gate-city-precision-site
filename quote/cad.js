@@ -1138,9 +1138,14 @@
       var face = faces[id];
       if (!f || !face) return;
       var faceOn = faceOnDirection(face);
-      // Only force a face-on setup when that wall is already visible face-on.
-      // Closed pockets and blocked slot walls keep today's reach and get a note.
-      if (faceOn >= 0 && f.reach.indexOf(faceOn) !== -1) {
+      // Only force a face-on setup when that wall is already visible face-on
+      // and no other side direction can see it. A shoulder that is also open
+      // to a perpendicular side (103603-1 foot steps) stays on the existing
+      // setups and gets a note. Fin and slot walls that can only be seen
+      // face-on still add that setup. Closed pockets and blocked slot walls
+      // keep today's reach and get a note.
+      var otherSide = (f.reach || []).some(function (d) { return d < 4 && d !== faceOn; });
+      if (faceOn >= 0 && f.reach.indexOf(faceOn) !== -1 && !otherSide) {
         f.reach = [faceOn];
         changed.push(Number(id));
       } else {
