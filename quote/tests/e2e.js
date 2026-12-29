@@ -54,6 +54,36 @@ async function visible(page, selector) {
   return page.$eval(selector, (el) => !el.hidden && el.offsetParent !== null || (!el.hidden && getComputedStyle(el).display !== 'none'));
 }
 
+async function singlePriceCheck(page, selector) {
+  return page.$eval(selector, (el) => {
+    const t = el.innerText;
+    const num = (v) => Number(String(v).replace(/[^0-9.]/g, ''));
+    const head = el.querySelector('.price-range');
+    const each = el.querySelector('.price-each');
+    const rows = [...el.querySelectorAll('.break-table tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.trim()));
+    const problems = [];
+    if (!/Estimated price/.test(t)) problems.push('missing Estimated price label');
+    if (!head || !/^\$[0-9]+\.[0-9]{2} per part$/.test(head.textContent.trim())) problems.push('headline: ' + (head && head.textContent));
+    if (/\$[0-9.]+\s*(to|–|-)\s*\$/.test(t) || /\brange\b/i.test(t)) problems.push('range shown');
+    if (!rows.length) problems.push('no quantity rows');
+    for (const row of rows) {
+      const total = Math.round(num(row[1]) * 100 * Number(row[0])) / 100;
+      if (Math.abs(total - num(row[2])) > 0.001) problems.push('row total ' + row.join(','));
+    }
+    const m = each && each.textContent.match(/^\$([0-9.]+) total for ([0-9]+)$/);
+    if (!m) problems.push('order total: ' + (each && each.textContent));
+    else if (head) {
+      const total = Math.round(num(head.textContent) * 100 * Number(m[2])) / 100;
+      if (Math.abs(total - Number(m[1])) > 0.001) problems.push('order total mismatch');
+    }
+    if (head && m) {
+      const row = rows.find((r) => r[0] === m[2]);
+      if (row && num(row[1]) !== num(head.textContent)) problems.push('headline differs from table');
+    }
+    return { ok: problems.length === 0, detail: problems.length ? problems.join('; ') : t.replace(/\s+/g, ' ').slice(0, 200) };
+  });
+}
+
 async function clickNext(page) {
   await page.$eval('#next-step', (el) => el.click());
 }
@@ -164,6 +194,8 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' process choice removed', processChoiceGone && /CNC milling/.test(processNote) && !/Turning or lathe/.test(processNote) && !/Request a Quote/.test(processNote), processNote.trim());
   const priceText = await text(page, '#estimate-body');
   record(tag + ' clock estimate shown', /per part/.test(priceText) && !/cycle time/i.test(priceText) && !/operations/.test(priceText), priceText.slice(0, 200));
+  const single = await singlePriceCheck(page, '#estimate-body');
+  record(tag + ' clock shows one estimated price with consistent totals', single.ok, single.detail);
   record(tag + ' clock is not flagged for 3D surfacing', !/3D surfaces detected/.test(priceText), priceText.slice(0, 180));
 
   await reset(page);
@@ -193,8 +225,8 @@ async function runViewport(browser, width, height, tag) {
     await page.$eval('input[name="material"][value="' + id + '"]', (el) => el.click());
     const body = await text(page, '#estimate-body');
     record(tag + ' material ' + id + ' priced', /per part/.test(body) && !/hand quote/i.test(body), body.slice(0, 80));
-    const each = body.match(/About \$([0-9.]+) each/);
-    materialPrices[id] = each ? Number(each[1]) : NaN;
+    const each = await page.$eval('#estimate-body .price-range', (el) => el.textContent.match(/[0-9]+\.[0-9]{2}/));
+    materialPrices[id] = each ? Number(each[0]) : NaN;
   }
   const uniqueMaterialPrices = new Set(Object.values(materialPrices));
   record(tag + ' material prices differ', uniqueMaterialPrices.size === materials.length, JSON.stringify(materialPrices));
@@ -280,6 +312,8 @@ async function runViewport(browser, width, height, tag) {
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
   body = await text(page, '#estimate-body');
+  const single150 = await singlePriceCheck(page, '#estimate-body');
+  record(tag + ' quantity 150 shows one consistent price', single150.ok, single150.detail);
   record(tag + ' quantity 150 gets an instant price', /per part/.test(body) && /for 150/.test(body) && !/hand quote/i.test(body), body.slice(0, 120));
   await page.$eval('#quantity', (el) => {
     el.value = '1';
@@ -320,6 +354,17 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' estimate ready handoff', /estimate ready/i.test(confirmText) && /has not been sent to Joel yet/.test(confirmText) && /Copy estimate/.test(confirmText) && /Send to Joel with Request a Quote/.test(confirmText) && /Do not upload the controlled CAD file/.test(confirmText) && /\$[0-9]/.test(confirmText) && handoffHref === '../index.html?quote=1' && !/dry-run/i.test(confirmText) && !/Joel will review this estimate/.test(confirmText) && !/instant-quote-wizard-draft/.test(confirmText) && !/Apps Script/.test(confirmText), confirmText.slice(0, 400));
   record(tag + ' ready screen has not submitted yet', /"source": "instant-quote-wizard-draft"/.test(payload) && posts.every((url) => url.indexOf('8092') === -1), payload.slice(0, 120));
   record(tag + ' payload has contact', /buyer@example.com/.test(payload) && /Test Buyer/.test(payload));
+  let parsedPayload = {};
+  try { parsedPayload = JSON.parse(payload); } catch (err) { parsedPayload = {}; }
+  const singleSummary = await page.$eval('#estimate-summary', (el) => el.textContent);
+  const expectedSingle = typeof parsedPayload.estimateLowUsd === 'number' && typeof parsedPayload.estimateHighUsd === 'number'
+    ? '$' + (Math.round((Math.round(parsedPayload.estimateLowUsd * 100) + Math.round(parsedPayload.estimateHighUsd * 100)) / 2) / 100).toFixed(2)
+    : null;
+  record(tag + ' estimate summary shows the single midpoint and payload keeps low and high',
+    !!expectedSingle && singleSummary.includes('Estimated price: ' + expectedSingle + ' per part') &&
+    !/\$[0-9.]+\s*(to|–)\s*\$/.test(singleSummary) && !/\brange\b/i.test(singleSummary) &&
+    parsedPayload.estimateHighUsd > parsedPayload.estimateLowUsd,
+    singleSummary.slice(0, 400));
   record(tag + ' payload quote-sheet fields', /"bboxXIn":/.test(payload) && /"looks_round":/.test(payload) && /"process": "milling"/.test(payload) && /"estimatedCycleTimeMin": null/.test(payload) && /"estimatedOperationCount": null/.test(payload) && /"manualReviewReasons":/.test(payload) && /"estimateLowUsd":/.test(payload) && /"has_3d_surfacing":/.test(payload) && /"freeform_area_in2":/.test(payload) && /"planar_faces":/.test(payload), payload.slice(0, 200));
   await shot(page, tag + '_04_dry_run.png');
 
@@ -469,7 +514,7 @@ async function runProductionHost(browser) {
   const empty = await text(page, '#estimate-body');
   record(
     'production configured endpoint shows the live price and no mock',
-    /\$415\.20/.test(empty) && !/mock/i.test(empty) && !/cycle time/i.test(empty) && !/Calculating/.test(empty),
+    (await singlePriceCheck(page, '#estimate-body')).ok && !/mock/i.test(empty) && !/cycle time/i.test(empty) && !/Calculating/.test(empty),
     empty.slice(0, 220)
   );
 

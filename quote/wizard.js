@@ -106,6 +106,19 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     return '$' + Number(n).toFixed(2);
   }
 
+  // Customers see one estimated price: the midpoint of the values returned by pricing.
+  // The order total is that rounded per-part price times the quantity.
+  function estimatedPrice(row, quantity) {
+    var hasBounds = row.perPartLow != null && row.perPartHigh != null &&
+      isFinite(Number(row.perPartLow)) && isFinite(Number(row.perPartHigh));
+    var cents = hasBounds
+      ? Math.round((Math.round(Number(row.perPartLow) * 100) + Math.round(Number(row.perPartHigh) * 100)) / 2)
+      : Math.round(Number(row.perPart) * 100);
+    var q = Number(quantity);
+    var total = isFinite(q) && q > 0 ? Math.round(cents * q) / 100 : Number(row.orderTotal);
+    return { each: cents / 100, total: total };
+  }
+
   function isProductionHost() {
     var host = window.location.hostname;
     return host === 'gatecityprecision.com' || host === 'www.gatecityprecision.com';
@@ -363,8 +376,10 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       html += '</ul></div>';
     } else if (estimate.current) {
       var cur = estimate.current;
-      html += '<p class="price-range">' + money(cur.perPartLow) + ' to ' + money(cur.perPartHigh) + ' per part</p>';
-      html += '<p class="price-each">About ' + money(cur.perPart) + ' each · ' + money(cur.orderTotal) + ' for ' + estimate.quantity + '</p>';
+      var price = estimatedPrice(cur, estimate.quantity);
+      html += '<p class="lead-line">Estimated price</p>';
+      html += '<p class="price-range">' + money(price.each) + ' per part</p>';
+      html += '<p class="price-each">' + money(price.total) + ' total for ' + estimate.quantity + '</p>';
       html += '<p class="lead-line">Ships about ' + estimate.leadTimeDays + ' business days after approval.</p>';
       if (estimate.mock && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
         html += '<p class="lead-line">Preview is using fake mock prices. These are not shop prices.</p>';
@@ -382,7 +397,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       html += '</ul>';
       html += '<table class="break-table"><thead><tr><th>Qty</th><th>Each</th><th>Total</th></tr></thead><tbody>';
       estimate.breaks.forEach(function (row) {
-        html += '<tr><td>' + row.quantity + '</td><td>' + money(row.perPart) + '</td><td>' + money(row.orderTotal) + '</td></tr>';
+        var breakPrice = estimatedPrice(row, row.quantity);
+        html += '<tr><td>' + row.quantity + '</td><td>' + money(breakPrice.each) + '</td><td>' + money(breakPrice.total) + '</td></tr>';
       });
       html += '</tbody></table>';
     } else {
@@ -1007,8 +1023,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       'Add-ons: ' + addonSummary()
     ];
     if (estimate && estimate.current && !estimate.manual) {
-      lines.push('Estimated price: ' + money(estimate.current.perPartLow) + ' to ' + money(estimate.current.perPartHigh) + ' per part');
-      lines.push('About ' + money(estimate.current.perPart) + ' each, ' + money(estimate.current.orderTotal) + ' for ' + state.quantity);
+      var price = estimatedPrice(estimate.current, state.quantity);
+      lines.push('Estimated price: ' + money(price.each) + ' per part');
+      lines.push('Estimated total: ' + money(price.total) + ' for ' + state.quantity);
       lines.push('Lead time: ships about ' + estimate.leadTimeDays + ' business days after approval');
       (estimate.current.finishLines || []).forEach(function (line) {
         lines.push(line.label + ': ' + money(line.cost) + ', +' + line.extraLeadDays + ' days');
@@ -1017,7 +1034,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
         lines.push(line.label + ': ' + money(line.cost) + ', +' + line.extraLeadDays + ' days');
       });
       (estimate.breaks || []).forEach(function (row) {
-        lines.push('Qty ' + row.quantity + ': ' + money(row.perPart) + ' each, ' + money(row.orderTotal) + ' total');
+        var breakPrice = estimatedPrice(row, row.quantity);
+        lines.push('Qty ' + row.quantity + ': ' + money(breakPrice.each) + ' each, ' + money(breakPrice.total) + ' total');
       });
     } else {
       lines.push('Estimated price: needs a hand quote');
