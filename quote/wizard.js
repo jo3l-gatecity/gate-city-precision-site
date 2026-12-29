@@ -476,7 +476,17 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       wallAreaIn2: num(t.wallAreaIn2),
       wallHeightIn: num(t.wallHeightIn),
       floorAreaIn2: num(t.floorAreaIn2),
-      edgeLengthIn: num(t.edgeLengthIn)
+      edgeLengthIn: num(t.edgeLengthIn),
+      nonHoleFaceCount: num(t.nonHoleFaceCount),
+      plate: t.plate ? {
+        thicknessAxis: t.plate.thicknessAxis || null,
+        thicknessIn: num(t.plate.thicknessIn),
+        thicknessRatio: num(t.plate.thicknessRatio),
+        stockFacesPlanar: !!t.plate.stockFacesPlanar,
+        stockFaceAreaIn2: num(t.plate.stockFaceAreaIn2),
+        interiorFloorAreaIn2: num(t.plate.interiorFloorAreaIn2),
+        outerProfileLengthIn: num(t.plate.outerProfileLengthIn)
+      } : null
     };
   }
 

@@ -547,6 +547,15 @@
     var timing = null;
     try {
       timing = measureTimingFeatures(meshes);
+      if (timing) {
+        try {
+          var extra = measurePlateAndHoleFaces(meshes);
+          timing.nonHoleFaceCount = extra.nonHoleFaceCount;
+          timing.plate = extra.plate;
+        } catch (err2) {
+          // Optional; pricing falls back when these are missing.
+        }
+      }
     } catch (err) {
       // Timing measurements are optional; pricing falls back when they are missing.
       timing = null;
@@ -1257,6 +1266,159 @@
     var circle = Math.PI * radius * radius;
     if (f.area > circle * 1.1 || f.area < circle * 0.25) return 0;
     return diameter;
+  }
+
+  // ---------------------------------------------------------------- plate and hole-face measurements
+  // Extra geometry for the private pricing service: plate-stock measurements and the
+  // number of counted faces that are not hole faces. Measurements only.
+  function measurePlateAndHoleFaces(meshes) {
+    var faces = buildFilterFaces(meshes);
+    var cosmeticRole = [];
+    try { cosmeticRole = classifyCosmeticFaces(meshes).role || []; } catch (err) { cosmeticRole = []; }
+    var mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
+    faces.forEach(function (f) {
+      f.tris.forEach(function (t) {
+        t.P.forEach(function (p) {
+          for (var k = 0; k < 3; k++) { if (p[k] < mn[k]) mn[k] = p[k]; if (p[k] > mx[k]) mx[k] = p[k]; }
+        });
+      });
+    });
+    var bbox = [0, 1, 2].map(function (k) { return mx[k] - mn[k]; });
+    var order = [0, 1, 2].sort(function (a, b) { return bbox[a] - bbox[b]; });
+    var thin = order[0];
+    var tol = 0.003;
+
+    // Hole walls: internal cylinder groups whose angular span is at least 250 degrees.
+    var cyls = [];
+    faces.forEach(function (f) {
+      if (f.planar || f.spread < 25) return;
+      var fit = cylinderFit(f);
+      if (!fit || !fit.center || !fit.axis) return;
+      if (!internalCylinder(f, fit)) return;
+      var span = axialSpan(f, fit);
+      if (!(span.depth > 1e-5) || !(fit.radius > 1e-4)) return;
+      cyls.push({ id: f.id, radius: fit.radius, axis: fit.axis, center: fit.center, ang: f.area / (fit.radius * span.depth) * 180 / Math.PI });
+    });
+    var used = {}, groups = [];
+    cyls.forEach(function (a, i) {
+      if (used[i]) return;
+      used[i] = true;
+      var g = [a], grew = true;
+      while (grew) {
+        grew = false;
+        cyls.forEach(function (b, j) {
+          if (used[j]) return;
+          if (Math.abs(a.radius - b.radius) > 0.002) return;
+          if (Math.abs(vDot(a.axis, b.axis)) < 0.999) return;
+          if (axisDistance(a, b) > 0.01) return;
+          used[j] = true; g.push(b); grew = true;
+        });
+      }
+      groups.push(g);
+    });
+    var holeWall = {};
+    var holeInfo = {};
+    groups.forEach(function (g) {
+      if (g.reduce(function (s, q) { return s + q.ang; }, 0) < 250) return;
+      g.forEach(function (q) { holeWall[q.id] = true; holeInfo[q.id] = q; });
+    });
+    function onThinExtreme(f) {
+      var lo = Infinity, hi = -Infinity;
+      f.tris.forEach(function (t) { t.P.forEach(function (p) { if (p[thin] < lo) lo = p[thin]; if (p[thin] > hi) hi = p[thin]; }); });
+      return (Math.abs(lo - mn[thin]) <= tol && Math.abs(hi - mn[thin]) <= tol) || (Math.abs(hi - mx[thin]) <= tol && Math.abs(lo - mx[thin]) <= tol);
+    }
+    // Hole floors: planar faces touching a hole wall, perpendicular to its axis, no bigger
+    // than the hole's circle (counterbore floors and blind-hole bottoms). Stock faces excluded.
+    var holeFloor = {};
+    faces.forEach(function (f) {
+      if (!f.planar) return;
+      var best = null;
+      f.adj.forEach(function (j) {
+        if (!holeWall[j]) return;
+        var q = holeInfo[j];
+        if (Math.abs(vDot(f.avg, q.axis)) < 0.985) return;
+        if (!best || q.radius > best.radius) best = q;
+      });
+      if (!best) return;
+      if (f.area > Math.PI * best.radius * best.radius * 1.2) return;
+      if (Math.abs(f.avg[thin]) > 0.985 && onThinExtreme(f)) return;
+      holeFloor[f.id] = true;
+    });
+    var nonHole = 0, counted = 0;
+    faces.forEach(function (f) {
+      if (cosmeticRole[f.id]) return;
+      counted++;
+      if (holeWall[f.id] || holeFloor[f.id]) return;
+      nonHole++;
+    });
+
+    // Stock faces: planar faces on the two extremes of the thinnest axis, facing outward.
+    var stock = { lo: { ids: [], area: 0 }, hi: { ids: [], area: 0 } };
+    faces.forEach(function (f) {
+      if (!f.planar || Math.abs(f.avg[thin]) < 0.985) return;
+      var lo = Infinity, hi = -Infinity;
+      f.tris.forEach(function (t) { t.P.forEach(function (p) { if (p[thin] < lo) lo = p[thin]; if (p[thin] > hi) hi = p[thin]; }); });
+      if (f.avg[thin] < 0 && Math.abs(lo - mn[thin]) <= tol && Math.abs(hi - mn[thin]) <= tol) { stock.lo.ids.push(f.id); stock.lo.area += f.area; }
+      if (f.avg[thin] > 0 && Math.abs(hi - mx[thin]) <= tol && Math.abs(lo - mx[thin]) <= tol) { stock.hi.ids.push(f.id); stock.hi.area += f.area; }
+    });
+    var stockIds = {};
+    stock.lo.ids.concat(stock.hi.ids).forEach(function (id) { stockIds[id] = true; });
+
+    // Interior floors: planar faces perpendicular to the thickness that are not stock faces.
+    var interior = 0;
+    faces.forEach(function (f) {
+      if (!f.planar || Math.abs(f.avg[thin]) < 0.985 || stockIds[f.id]) return;
+      interior += f.area;
+    });
+
+    // Outside profile: longest boundary loop of the stock faces on each side; hole openings are shorter loops.
+    var owners = new Map();
+    faces.forEach(function (f) {
+      f.edges.forEach(function (e, k) {
+        if (e.count !== 1) return;
+        if (!owners.has(k)) owners.set(k, []);
+        owners.get(k).push(f.id);
+      });
+    });
+    function outerLoop(ids) {
+      var idSet = {};
+      ids.forEach(function (id) { idSet[id] = true; });
+      var parent = new Map();
+      function find(x) { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; }
+      var edges = [];
+      ids.forEach(function (id) {
+        faces[id].edges.forEach(function (e, k) {
+          if (e.count !== 1) return;
+          var o = owners.get(k) || [];
+          var other = o.filter(function (x) { return x !== id; })[0];
+          if (other !== undefined && idSet[other]) return;
+          if (!parent.has(e.a)) parent.set(e.a, e.a);
+          if (!parent.has(e.b)) parent.set(e.b, e.b);
+          parent.set(find(e.a), find(e.b));
+          edges.push(e);
+        });
+      });
+      var loops = {};
+      edges.forEach(function (e) { var r = find(e.a); loops[r] = (loops[r] || 0) + e.len; });
+      var best = 0;
+      Object.keys(loops).forEach(function (k) { if (loops[k] > best) best = loops[k]; });
+      return best;
+    }
+    var profile = Math.max(stock.lo.ids.length ? outerLoop(stock.lo.ids) : 0, stock.hi.ids.length ? outerLoop(stock.hi.ids) : 0);
+    var next = bbox[order[1]];
+    return {
+      nonHoleFaceCount: nonHole,
+      countedFaceCount: counted,
+      plate: {
+        thicknessAxis: ['x', 'y', 'z'][thin],
+        thicknessIn: round4(bbox[thin]),
+        thicknessRatio: next > 0 ? round4(bbox[thin] / next) : null,
+        stockFacesPlanar: stock.lo.ids.length > 0 && stock.hi.ids.length > 0,
+        stockFaceAreaIn2: round4(stock.lo.area + stock.hi.area),
+        interiorFloorAreaIn2: round4(interior),
+        outerProfileLengthIn: round4(profile)
+      }
+    };
   }
 
   // ---------------------------------------------------------------- timing measurements
