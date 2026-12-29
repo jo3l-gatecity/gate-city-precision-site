@@ -162,7 +162,13 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (reasons.indexOf('oversize') !== -1 || /larger than/i.test(joined)) {
       messages.push('This part is larger than our machine can hold, so it needs a hand quote.');
     }
-    if (reasons.indexOf('setups_over_4') !== -1 || reasons.indexOf('undercut') !== -1 || reasons.indexOf('detection_failed') !== -1) {
+    if (reasons.indexOf('undercut') !== -1) {
+      messages.push('This part has features that may not be reachable from the top, bottom or straight sides of a 3-axis mill, so Joel will review it. Continue and send it to Joel with Request a Quote.');
+    }
+    if (reasons.indexOf('setups_over_4') !== -1) {
+      messages.push('This part needs more than 4 setups on a 3-axis mill, so Joel will review it. Continue and send it to Joel with Request a Quote.');
+    }
+    if (reasons.indexOf('detection_failed') !== -1 && reasons.indexOf('undercut') === -1 && reasons.indexOf('setups_over_4') === -1) {
       messages.push('This part needs a quick review by Joel. Continue and send it to Joel with Request a Quote.');
     }
     if (!messages.length) {
@@ -430,7 +436,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       machinedSideCount: sides.machinedSideCount,
       setupsOver4: !!sides.setupsOver4,
       hasUndercut: !!sides.hasUndercut,
-      detectionUncertain: !!sides.detectionUncertain
+      detectionUncertain: !!sides.detectionUncertain,
+      angledHoleGroups: sides.angledHoleGroups || 0
     };
   }
 
@@ -476,6 +483,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       body.setupsOver4 = sides.setupsOver4;
       body.hasUndercut = sides.hasUndercut;
       body.detectionUncertain = sides.detectionUncertain;
+      body.angledHoleGroups = sides.angledHoleGroups || 0;
     }
     return body;
   }
@@ -1204,6 +1212,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var submitSides = sideDetectionFields(state.measurements);
     payload.machinedSideCount = submitSides ? submitSides.machinedSideCount : null;
     payload.detectionUncertain = submitSides ? submitSides.detectionUncertain : null;
+    payload.angledHoleGroups = submitSides ? submitSides.angledHoleGroups : null;
     if (state.measurements && state.measurements.sides && state.measurements.sides.detectionFailed) payload.detectionFailed = true;
     return payload;
   }

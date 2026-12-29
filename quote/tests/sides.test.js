@@ -84,6 +84,33 @@ function check(name, fn) {
     assert.throws(() => cad.detectMachinedSides([{}]));
     assert.throws(() => cad.detectMachinedSides(null));
   });
+  const localFixtures = path.join(__dirname, '../../test-fixtures');
+  const angledOne = await measure(path.join(localFixtures, 'angled_holes_one_dir.step'));
+  const angledTwo = await measure(path.join(localFixtures, 'angled_holes_two_dir.step'));
+  const oblique = await measure(path.join(localFixtures, 'oblique_hole_block.step'));
+  check('angled holes in one direction add one setup and are not an undercut', () => {
+    assert.strictEqual(angledOne.sides.angledHoleGroups, 1);
+    assert.strictEqual(angledOne.sides.hasUndercut, false);
+    assert.strictEqual(angledOne.sides.detectionUncertain, false);
+    assert.strictEqual(angledOne.sides.machinedSideCount, angledOne.sides.detectedSideCount + 1);
+  });
+  check('angled holes in two directions add two setups and are not an undercut', () => {
+    assert.strictEqual(angledTwo.sides.angledHoleGroups, 2);
+    assert.strictEqual(angledTwo.sides.hasUndercut, false);
+    assert.strictEqual(angledTwo.sides.detectionUncertain, false);
+    assert.strictEqual(angledTwo.sides.machinedSideCount, angledTwo.sides.detectedSideCount + 2);
+  });
+  check('an oblique hole that is not perpendicular to its entry face still flags', () => {
+    assert.strictEqual(oblique.sides.angledHoleGroups, 0);
+    assert.strictEqual(oblique.sides.hasUndercut, true);
+  });
+  check('T-slot undercuts stay flagged', () => {
+    assert.strictEqual(tslot.sides.hasUndercut, true);
+    assert.strictEqual(openLong.sides.hasUndercut, true);
+    assert.strictEqual(openShort.sides.hasUndercut, true);
+    assert.strictEqual(tslot.sides.angledHoleGroups || 0, 0);
+  });
+
   console.log(passed + ' side detection tests passed');
 })().catch((err) => {
   console.error(err);

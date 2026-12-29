@@ -283,7 +283,12 @@
       maxDot = Math.max(maxDot, Math.abs(vDot(n, axis)));
     });
     if (maxDot > 0.02) return null;
-    return { radius: fit.radius, axis: axis, err: fit.err };
+    var center = [
+      u[0] * fit.cx + v[0] * fit.cy,
+      u[1] * fit.cx + v[1] * fit.cy,
+      u[2] * fit.cx + v[2] * fit.cy
+    ];
+    return { radius: fit.radius, axis: axis, err: fit.err, center: center };
   }
 
   function smallestEigenvector(C) {
@@ -347,7 +352,7 @@
     pts.forEach(function (pt) {
       err = Math.max(err, Math.abs(Math.hypot(pt[0] - cx, pt[1] - cy) - radius));
     });
-    return { radius: radius, err: err };
+    return { radius: radius, err: err, cx: cx, cy: cy };
   }
 
   function classifyCosmeticFaces(meshes) {
@@ -753,6 +758,200 @@
     return out;
   }
 
+
+  function rayHitAny(model, origin, dir, tMin) {
+    var best = Infinity;
+    for (var ti = 0; ti < model.tris.length; ti++) {
+      var t = rayTriangle(origin, dir, model.tris[ti]);
+      if (t > tMin && t < best) best = t;
+    }
+    return best;
+  }
+
+  function faceCentroid(face) {
+    var c = [0, 0, 0], n = [0, 0, 0], a = 0;
+    face.tris.forEach(function (t) {
+      if (!t.n) return;
+      var p = [0, 1, 2].map(function (k) { return (t.P[0][k] + t.P[1][k] + t.P[2][k]) / 3; });
+      for (var k = 0; k < 3; k++) {
+        c[k] += p[k] * t.area;
+        n[k] += t.n[k] * t.area;
+      }
+      a += t.area;
+    });
+    if (!(a > 0)) return null;
+    var avg = vNorm(n);
+    if (!avg) {
+      var tri = null;
+      face.tris.forEach(function (t) { if (!tri && t.n) tri = t; });
+      avg = tri ? tri.n : null;
+    }
+    return { p: [c[0] / a, c[1] / a, c[2] / a], n: avg };
+  }
+
+  function angleToNearestAxisDeg(axis) {
+    var m = Math.max(Math.abs(axis[0]), Math.abs(axis[1]), Math.abs(axis[2]));
+    return Math.acos(Math.max(-1, Math.min(1, m))) * 180 / Math.PI;
+  }
+
+  function angleBetweenDeg(a, b) {
+    var d = Math.max(-1, Math.min(1, vDot(a, b)));
+    return Math.acos(d) * 180 / Math.PI;
+  }
+
+  // Small internal holes whose axis is off the six main directions.
+  // A qualifying hole adds one setup per direction instead of an undercut.
+  function detectAngledHoles(meshes) {
+    var faces = buildFilterFaces(meshes);
+    var model = buildSideMesh(meshes);
+    var diag = Math.hypot(model.max[0] - model.min[0], model.max[1] - model.min[1], model.max[2] - model.min[2]) || 1;
+    var eps = Math.max(2e-4, diag * 2e-4);
+    var holes = [];
+    var claimed = {};
+
+    faces.forEach(function (f) {
+      if (f.planar || f.spread < 140) return;
+      var fit = cylinderFit(f);
+      if (!fit || !fit.center) return;
+      if (fit.radius * 2 > 1.0) return;
+      if (angleToNearestAxisDeg(fit.axis) <= 5) return;
+      var c = null;
+      f.tris.forEach(function (t) {
+        if (c || !t.n || t.area < 1e-12) return;
+        c = {
+          p: [0, 1, 2].map(function (k) { return (t.P[0][k] + t.P[1][k] + t.P[2][k]) / 3; }),
+          n: t.n
+        };
+      });
+      if (!c || !c.n) return;
+      var rel = vSub(c.p, fit.center);
+      var along = vDot(rel, fit.axis);
+      var radial = vSub(rel, [fit.axis[0] * along, fit.axis[1] * along, fit.axis[2] * along]);
+      var radialLen = Math.hypot(radial[0], radial[1], radial[2]);
+      if (!(radialLen > 1e-8) || vDot(c.n, radial) / radialLen >= -0.2) return;
+      var step = Math.min(0.01, fit.radius * 0.25);
+      var start = [c.p[0] + c.n[0] * step, c.p[1] + c.n[1] * step, c.p[2] + c.n[2] * step];
+      var openPos = rayHitAny(model, start, fit.axis, eps) === Infinity;
+      var openNeg = rayHitAny(model, start, [-fit.axis[0], -fit.axis[1], -fit.axis[2]], eps) === Infinity;
+      if (!openPos && !openNeg) return;
+
+      var axial = [];
+      f.tris.forEach(function (t) {
+        t.P.forEach(function (p) { axial.push(vDot(vSub(p, fit.center), fit.axis)); });
+      });
+      var aMin = Math.min.apply(null, axial);
+      var aMax = Math.max.apply(null, axial);
+
+      function neighborsAt(endAxial) {
+        var other = endAxial === aMax ? aMin : aMax;
+        var out = [];
+        f.adj.forEach(function (j) {
+          var cc = faceCentroid(faces[j]);
+          if (!cc) return;
+          var pos = vDot(vSub(cc.p, fit.center), fit.axis);
+          if (Math.abs(pos - endAxial) <= Math.abs(pos - other) + 1e-6) out.push(j);
+        });
+        return out;
+      }
+
+      function entryPlanes(endAxial) {
+        var found = [];
+        var seen = {};
+        var stack = neighborsAt(endAxial).slice();
+        var guard = 0;
+        while (stack.length && guard < 40) {
+          guard++;
+          var j = stack.pop();
+          if (seen[j] || j === f.id) continue;
+          seen[j] = true;
+          var n = faces[j];
+          if (n.planar) {
+            found.push(n);
+            continue;
+          }
+          n.adj.forEach(function (k) {
+            if (k !== f.id && !seen[k]) stack.push(k);
+          });
+        }
+        return found;
+      }
+
+      function perpendicular(planes) {
+        var limit = Math.cos(3 * Math.PI / 180);
+        return planes.some(function (n) {
+          return Math.abs(vDot(n.avg, fit.axis)) >= limit;
+        });
+      }
+
+      var through = openPos && openNeg;
+      var ok = false;
+      var drillDirs = [];
+      var bothEnds = false;
+      if (through) {
+        var posOk = perpendicular(entryPlanes(aMax));
+        var negOk = perpendicular(entryPlanes(aMin));
+        ok = posOk || negOk;
+        if (posOk && negOk) bothEnds = true;
+        else if (posOk) drillDirs = [fit.axis.slice()];
+        else if (negOk) drillDirs = [[-fit.axis[0], -fit.axis[1], -fit.axis[2]]];
+      } else {
+        var entryEnd = openPos ? aMax : aMin;
+        ok = perpendicular(entryPlanes(entryEnd));
+        drillDirs = [openPos ? fit.axis.slice() : [-fit.axis[0], -fit.axis[1], -fit.axis[2]]];
+      }
+      if (!ok) return;
+
+      var related = [f.id];
+      f.adj.forEach(function (j) {
+        var n = faces[j];
+        if (n.planar) {
+          // Flat bottom of a blind hole, or a small annular shoulder.
+          if (n.area <= Math.PI * 0.5 * 0.5 && Math.abs(vDot(n.avg, fit.axis)) >= Math.cos(3 * Math.PI / 180)) related.push(j);
+          return;
+        }
+        var nf = cylinderFit(n);
+        if (nf && nf.radius * 2 <= 1.0 && angleBetweenDeg(nf.axis, fit.axis) <= 3) related.push(j);
+        else if (!nf && n.spread <= 120) related.push(j);
+      });
+      related.forEach(function (id) { claimed[id] = true; });
+      holes.push({ axis: fit.axis, drillDirs: drillDirs, bothEnds: bothEnds });
+    });
+
+    var directed = [];
+    var either = [];
+    holes.forEach(function (h) {
+      if (h.bothEnds) either.push(h);
+      else directed.push(h);
+    });
+    var clusters = [];
+    directed.forEach(function (h) {
+      var dir = h.drillDirs[0];
+      var found = null;
+      clusters.forEach(function (cl) {
+        if (angleBetweenDeg(cl.dir, dir) <= 3) found = cl;
+      });
+      if (!found) {
+        found = { dir: dir, holes: [] };
+        clusters.push(found);
+      }
+      found.holes.push(h);
+    });
+    either.forEach(function (h) {
+      var joined = false;
+      clusters.forEach(function (cl) {
+        if (joined) return;
+        var a = angleBetweenDeg(cl.dir, h.axis);
+        if (a <= 3 || a >= 177) {
+          cl.holes.push(h);
+          joined = true;
+        }
+      });
+      if (!joined) clusters.push({ dir: h.axis, holes: [h] });
+    });
+    return { groups: clusters.length, faces: claimed, holes: holes.length };
+  }
+
+
   function detectMachinedSides(meshes) {
     var started = Date.now();
     var cfg = sideSettings();
@@ -835,10 +1034,14 @@
       debugFaces.push({ face: fi, role: 'feature', reach: reach.map(function (x) { return SIDE_NAMES[x]; }), mixed: mixed, width: Number(g.width.toFixed(4)) });
     });
 
+    var angled = { groups: 0, faces: {}, holes: 0 };
+    try { angled = detectAngledHoles(meshes); } catch (err) { angled = { groups: 0, faces: {}, holes: 0 }; }
+
     var undercut = false;
     var coverable = [];
     var unassignedArea = 0;
     features.forEach(function (f) {
+      if (angled.faces[f.face]) return;
       if (!f.reach.length) {
         if (f.mixed) unassignedArea += f.area;
         else undercut = true;
@@ -880,15 +1083,17 @@
     var overBudget = elapsed > cfg.budgetMs;
     var uncertain = uncertainReasons.length > 0;
     var sideCount = uncertain ? Math.min(6, detected + 1) : detected;
+    sideCount += angled.groups;
     var sides = [];
     if (best) for (var s2 = 0; s2 < 6; s2++) if (best.mask & (1 << s2)) sides.push(SIDE_NAMES[s2]);
 
     return {
       machinedSideCount: sideCount,
       detectedSideCount: detected,
-      setupsOver4: detected > 4,
+      setupsOver4: detected > 4 || sideCount > 4,
       hasUndercut: undercut,
       detectionUncertain: uncertain,
+      angledHoleGroups: angled.groups,
       debug: {
         sides: sides,
         features: features.length,
