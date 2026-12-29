@@ -162,8 +162,22 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (reasons.indexOf('oversize') !== -1 || /larger than/i.test(joined)) {
       messages.push('This part is larger than our machine can hold, so it needs a hand quote.');
     }
-    if (reasons.indexOf('undercut') !== -1) {
-      messages.push('This part has features that may not be reachable from the top, bottom or straight sides of a 3-axis mill, so Joel will review it. Continue and send it to Joel with Request a Quote.');
+    var sharpCorner = !!(state.measurements && state.measurements.sides && state.measurements.sides.sharpInternalCorner);
+    if (reasons.indexOf('undercut') !== -1 && sharpCorner) {
+      messages.push('This part has sharp inside corners that need special machining, so Joel will review it. Continue and send it to Joel with Request a Quote.');
+    } else if (reasons.indexOf('undercut') !== -1) {
+      var sides = state.measurements && state.measurements.sides;
+      var curvedHoles = !!(sides && sides.curvedSurfaceHoles);
+      var deepHoles = !!(sides && sides.deepAngledHoles);
+      if (curvedHoles) {
+        messages.push('This part has holes drilled into curved surfaces that need special setups, so Joel will review it. Continue and send it to Joel with Request a Quote.');
+      }
+      if (deepHoles) {
+        messages.push('This part has deep features that need extra-long tooling, so Joel will review it. Continue and send it to Joel with Request a Quote.');
+      }
+      if (!curvedHoles && !deepHoles) {
+        messages.push('This part has features that may not be reachable from the top, bottom or straight sides of a 3-axis mill, so Joel will review it. Continue and send it to Joel with Request a Quote.');
+      }
     }
     if (reasons.indexOf('setups_over_4') !== -1) {
       messages.push('This part needs more than 4 setups on a 3-axis mill, so Joel will review it. Continue and send it to Joel with Request a Quote.');
@@ -391,7 +405,10 @@ import { OrbitControls } from './vendor/OrbitControls.js';
         html += '<p class="lead-line">Preview is using fake mock prices. These are not shop prices.</p>';
       }
       if (state.measurements && state.measurements.has_3d_surfacing) {
-        html += '<p class="lead-line">3D surfaces detected.</p>';
+        html += '<p class="lead-line">Curved 3D surfaces found. These need extra programming and slower finishing passes, which are included in this price.</p>';
+      }
+      if (state.measurements && state.measurements.sides && state.measurements.sides.sharpInsideCorners) {
+        html += '<p class="lead-line">Some inside corners are drawn sharp; standard machining leaves a small radius unless noted.</p>';
       }
       html += '<ul class="breakdown-list">';
       (cur.finishLines || []).forEach(function (line) {
@@ -836,6 +853,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     state.parseFailed = false;
     state.multiBody = false;
     state.measurements = null;
+    lastPricedHtml = '';
+    estimateSeq += 1;
     state.itarCui = '';
     els.cadFile.value = '';
     els.drawingFile.value = '';
@@ -877,6 +896,12 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     }
 
     state.file = file;
+    state.measurements = null;
+    state.parseFailed = false;
+    state.multiBody = false;
+    lastPricedHtml = '';
+    estimateSeq += 1;
+    if (estimateAbort) estimateAbort.abort();
     warmPricing(false);
     els.parseStatus.hidden = false;
     els.parseStatus.textContent = 'Opening ' + file.name + '…';

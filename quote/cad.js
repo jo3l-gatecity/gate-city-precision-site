@@ -595,6 +595,11 @@
       budgetMs: v('SIDE_DETECTION_BUDGET_MS', 200),
       // Longest sideways reach a tool is assumed to have from the stock boundary on a side.
       maxReachIn: v('MAX_REACH_IN', 2.0),
+      sharpCornerMinRadiusIn: v('SHARP_CORNER_MIN_RADIUS_IN', 0.031),
+      sharpCornerMinWallHeightIn: v('SHARP_CORNER_MIN_WALL_HEIGHT_IN', 0.03),
+      sharpCornerSliverAreaIn2: v('SHARP_CORNER_SLIVER_AREA_IN2', 0.002),
+      holeMaxDepthToDiameter: v('HOLE_MAX_DEPTH_TO_DIAMETER', 10),
+      pocketMaxDepthToWidth: v('POCKET_MAX_DEPTH_TO_WIDTH', 4),
       // Planar faces whose normals are more than 8 degrees off every axis.
       offAxisShareMax: v('SIDE_OFF_AXIS_SHARE_MAX', 0.30),
       maxSamplesPerFace: 12
@@ -808,6 +813,9 @@
     var eps = Math.max(2e-4, diag * 2e-4);
     var holes = [];
     var claimed = {};
+    var curvedReview = false;
+    var deepReview = false;
+    var maxReach = sideSettings().maxReachIn;
 
     faces.forEach(function (f) {
       if (f.planar || f.spread < 140) return;
@@ -899,7 +907,13 @@
         ok = perpendicular(entryPlanes(entryEnd));
         drillDirs = [openPos ? fit.axis.slice() : [-fit.axis[0], -fit.axis[1], -fit.axis[2]]];
       }
-      if (!ok) return;
+      if (!ok) {
+        // Off-axis hole with no perpendicular flat entry at either open end.
+        // Do not drop it: it needs a special setup and goes to review.
+        curvedReview = true;
+        return;
+      }
+      if (aMax - aMin > maxReach) deepReview = true;
 
       var related = [f.id];
       f.adj.forEach(function (j) {
@@ -948,9 +962,338 @@
       });
       if (!joined) clusters.push({ dir: h.axis, holes: [h] });
     });
-    return { groups: clusters.length, faces: claimed, holes: holes.length };
+    return { groups: clusters.length, faces: claimed, holes: holes.length, curvedReview: curvedReview, deepReview: deepReview };
   }
 
+
+
+  function edgeVertex(key) {
+    return key.split(',').map(function (v) { return Number(v) / 1e5; });
+  }
+
+  function triangleOnEdge(face, edge) {
+    for (var i = 0; i < face.tris.length; i++) {
+      var t = face.tris[i];
+      if (!t.n) continue;
+      var hits = 0;
+      for (var k = 0; k < 3; k++) if (vertexKey(t.P[k]) === edge.a || vertexKey(t.P[k]) === edge.b) hits++;
+      if (hits >= 2) return t;
+    }
+    return null;
+  }
+
+  function otherPoint(tri, edge) {
+    for (var k = 0; k < 3; k++) {
+      var key = vertexKey(tri.P[k]);
+      if (key !== edge.a && key !== edge.b) return tri.P[k];
+    }
+    return null;
+  }
+
+  function sharedBoundaryEdges(a, b) {
+    var out = [];
+    a.edges.forEach(function (e, k) {
+      if (e.count === 1 && b.edges.has(k) && b.edges.get(k).count === 1) out.push(e);
+    });
+    return out;
+  }
+
+  function edgeConcave(a, b, edge) {
+    var ta = triangleOnEdge(a, edge);
+    var tb = triangleOnEdge(b, edge);
+    if (!ta || !tb) return false;
+    var pa = otherPoint(ta, edge);
+    var pb = otherPoint(tb, edge);
+    if (!pa || !pb) return false;
+    return vDot(ta.n, vSub(pb, pa)) > 1e-6 || vDot(tb.n, vSub(pa, pb)) > 1e-6;
+  }
+
+  function edgeAxis(edge) {
+    var p0 = edgeVertex(edge.a), p1 = edgeVertex(edge.b);
+    var d = vSub(p1, p0);
+    var len = Math.hypot(d[0], d[1], d[2]);
+    if (!(len > 1e-6)) return -1;
+    var best = 0;
+    for (var k = 1; k < 3; k++) if (Math.abs(d[k]) > Math.abs(d[best])) best = k;
+    return Math.abs(d[best]) / len >= 0.99 ? best : -1;
+  }
+
+  function wallParallelToAxis(face, axis) {
+    var ns = [];
+    face.tris.forEach(function (t) { if (t.n) ns.push(t.n); });
+    if (!ns.length) return false;
+    return ns.every(function (n) { return Math.abs(n[axis]) <= 0.15; });
+  }
+
+  function faceExtent(face, axis) {
+    var lo = Infinity, hi = -Infinity;
+    face.tris.forEach(function (t) {
+      t.P.forEach(function (p) {
+        if (p[axis] < lo) lo = p[axis];
+        if (p[axis] > hi) hi = p[axis];
+      });
+    });
+    return hi - lo;
+  }
+
+  function faceOnDirection(face) {
+    if (!face.planar) return -1;
+    for (var d = 0; d < 6; d++) {
+      if (vDot(face.avg, SIDE_DIRS[d]) >= 0.99) return d;
+    }
+    return -1;
+  }
+
+  // Sharp concave corners between walls parallel to a tool axis cannot be cut
+  // by the side of an end mill coming along that axis.
+  function detectSharpCorners(meshes, features, debugFaces, cfg) {
+    var faces = buildFilterFaces(meshes);
+    var byId = {};
+    features.forEach(function (f) { byId[f.face] = f; });
+    var role = {};
+    debugFaces.forEach(function (f) { role[f.face] = f.role; });
+    var minRadius = cfg.sharpCornerMinRadiusIn;
+    var minHeight = cfg.sharpCornerMinWallHeightIn;
+    var sliver = cfg.sharpCornerSliverAreaIn2;
+    var marked = {};
+    var floorAxis = -1;
+    var floorArea = 0;
+    faces.forEach(function (face) {
+      if (!face.planar || !face.avg) return;
+      for (var k = 0; k < 3; k++) {
+        if (Math.abs(face.avg[k]) > 0.99 && face.area > floorArea) {
+          floorArea = face.area;
+          floorAxis = k;
+        }
+      }
+    });
+    function floorToWall(a, b, axis) {
+      if (floorAxis < 0 || axis === floorAxis) return false;
+      return Math.abs(a.avg[floorAxis]) > 0.9 || Math.abs(b.avg[floorAxis]) > 0.9;
+    }
+
+    function usableWall(face, axis) {
+      if (!face || !byId[face.id]) return false;
+      if (role[face.id] === 'edge_break' || role[face.id] === 'stock') return false;
+      if (face.area <= sliver) return false;
+      if (!face.planar) return false;
+      if (!wallParallelToAxis(face, axis)) return false;
+      if (faceExtent(face, axis) <= minHeight) return false;
+      return true;
+    }
+
+    function mark(face, axis) {
+      if (!marked[face.id]) marked[face.id] = {};
+      marked[face.id][axis] = true;
+    }
+
+    function filletRadius(face) {
+      var fit = cylinderFit(face);
+      return fit ? fit.radius : null;
+    }
+
+    faces.forEach(function (a) {
+      a.adj.forEach(function (j) {
+        if (j <= a.id) return;
+        var b = faces[j];
+        sharedBoundaryEdges(a, b).forEach(function (edge) {
+          var axis = edgeAxis(edge);
+          if (axis < 0 || !edgeConcave(a, b, edge)) return;
+          if (floorToWall(a, b, axis)) return;
+          var aWall = usableWall(a, axis);
+          var bWall = usableWall(b, axis);
+          if (aWall && bWall) {
+            mark(a, axis);
+            mark(b, axis);
+            return;
+          }
+          // A corner fillet between two walls. Small radius still counts as sharp.
+          [[a, b], [b, a]].forEach(function (pair) {
+            var wall = pair[0], fillet = pair[1];
+            if (!usableWall(wall, axis)) return;
+            if (fillet.planar) return;
+            var radius = filletRadius(fillet);
+            if (radius == null || radius >= minRadius) return;
+            fillet.adj.forEach(function (k) {
+              if (k === wall.id) return;
+              var other = faces[k];
+              if (!usableWall(other, axis)) return;
+              var joins = sharedBoundaryEdges(fillet, other).some(function (e2) {
+                return edgeAxis(e2) === axis && edgeConcave(fillet, other, e2);
+              });
+              if (joins) {
+                mark(wall, axis);
+                mark(other, axis);
+              }
+            });
+          });
+        });
+      });
+    });
+
+    var note = false;
+    var changed = [];
+    Object.keys(marked).forEach(function (id) {
+      var f = byId[id];
+      var face = faces[id];
+      if (!f || !face) return;
+      var faceOn = faceOnDirection(face);
+      // Only force a face-on setup when that wall is already visible face-on.
+      // Closed pockets and blocked slot walls keep today's reach and get a note.
+      if (faceOn >= 0 && f.reach.indexOf(faceOn) !== -1) {
+        f.reach = [faceOn];
+        changed.push(Number(id));
+      } else {
+        note = true;
+      }
+    });
+    return { review: false, note: note, faces: changed };
+  }
+
+
+  function internalCylinder(face, fit) {
+    var c = null;
+    face.tris.forEach(function (t) {
+      if (c || !t.n || t.area < 1e-12) return;
+      c = { p: [0, 1, 2].map(function (k) { return (t.P[0][k] + t.P[1][k] + t.P[2][k]) / 3; }), n: t.n };
+    });
+    if (!c || !c.n || !fit.center) return false;
+    var rel = vSub(c.p, fit.center);
+    var along = vDot(rel, fit.axis);
+    var radial = vSub(rel, [fit.axis[0] * along, fit.axis[1] * along, fit.axis[2] * along]);
+    var radialLen = Math.hypot(radial[0], radial[1], radial[2]);
+    return radialLen > 1e-8 && vDot(c.n, radial) / radialLen < -0.2;
+  }
+
+  function axialSpan(face, fit) {
+    var lo = Infinity, hi = -Infinity;
+    face.tris.forEach(function (t) {
+      t.P.forEach(function (p) {
+        var a = vDot(vSub(p, fit.center), fit.axis);
+        if (a < lo) lo = a;
+        if (a > hi) hi = a;
+      });
+    });
+    return { lo: lo, hi: hi, depth: hi - lo };
+  }
+
+  function axisDistance(a, b) {
+    var w = vSub(b.center, a.center);
+    var along = vDot(w, a.axis);
+    var perp = vSub(w, [a.axis[0] * along, a.axis[1] * along, a.axis[2] * along]);
+    return Math.hypot(perp[0], perp[1], perp[2]);
+  }
+
+  function extentAlongNormal(face, dir) {
+    var lo = Infinity, hi = -Infinity;
+    face.tris.forEach(function (t) {
+      t.P.forEach(function (p) {
+        var a = vDot(p, dir);
+        if (a < lo) lo = a;
+        if (a > hi) hi = a;
+      });
+    });
+    return hi - lo;
+  }
+
+  function planeMinWidth(face, n) {
+    var pts = [];
+    face.tris.forEach(function (t) { t.P.forEach(function (p) { pts.push(p); }); });
+    var u = [1, 0, 0];
+    if (Math.abs(vDot(u, n)) > 0.9) u = [0, 1, 0];
+    var ux = vSub(u, [n[0] * vDot(u, n), n[1] * vDot(u, n), n[2] * vDot(u, n)]);
+    var ul = Math.hypot(ux[0], ux[1], ux[2]) || 1;
+    var U = [ux[0] / ul, ux[1] / ul, ux[2] / ul];
+    var V = [n[1] * U[2] - n[2] * U[1], n[2] * U[0] - n[0] * U[2], n[0] * U[1] - n[1] * U[0]];
+    var best = Infinity;
+    for (var k = 0; k < 36; k++) {
+      var ang = k * Math.PI / 36;
+      var dx = [0, 1, 2].map(function (i) { return U[i] * Math.cos(ang) + V[i] * Math.sin(ang); });
+      var lo = Infinity, hi = -Infinity;
+      pts.forEach(function (p) {
+        var a = vDot(p, dx);
+        if (a < lo) lo = a;
+        if (a > hi) hi = a;
+      });
+      if (hi - lo < best) best = hi - lo;
+    }
+    return best;
+  }
+
+  function detectDeepFeatures(meshes, cfg) {
+    var faces = buildFilterFaces(meshes);
+    var model = buildSideMesh(meshes);
+    var diag = Math.hypot(model.max[0] - model.min[0], model.max[1] - model.min[1], model.max[2] - model.min[2]) || 1;
+    var eps = Math.max(2e-4, diag * 2e-4);
+    var cyls = [];
+    faces.forEach(function (f) {
+      if (f.planar || f.spread < 140) return;
+      var fit = cylinderFit(f);
+      if (!fit || !fit.center || !fit.axis) return;
+      if (!internalCylinder(f, fit)) return;
+      var span = axialSpan(f, fit);
+      cyls.push({ id: f.id, radius: fit.radius, axis: fit.axis, center: fit.center, lo: span.lo, hi: span.hi, depth: span.depth });
+    });
+    var used = {};
+    var holes = [];
+    cyls.forEach(function (a, i) {
+      if (used[i]) return;
+      var group = [a];
+      used[i] = true;
+      cyls.forEach(function (b, j) {
+        if (used[j]) return;
+        if (Math.abs(a.radius - b.radius) > 0.002) return;
+        if (Math.abs(vDot(a.axis, b.axis)) < 0.999) return;
+        if (axisDistance(a, b) > 0.01) return;
+        used[j] = true;
+        group.push(b);
+      });
+      var lo = Math.min.apply(null, group.map(function (g) { return g.lo; }));
+      var hi = Math.max.apply(null, group.map(function (g) { return g.hi; }));
+      holes.push({ ids: group.map(function (g) { return g.id; }), radius: a.radius, axis: a.axis, center: a.center, depth: hi - lo });
+    });
+
+    var flags = [];
+    holes.forEach(function (h) {
+      var diameter = h.radius * 2;
+      if (!(diameter > 1e-4)) return;
+      var counterbore = holes.some(function (o) {
+        if (o === h) return false;
+        if (o.radius >= h.radius - 0.002) return false;
+        if (Math.abs(vDot(o.axis, h.axis)) < 0.999) return false;
+        return axisDistance(h, o) <= 0.02;
+      });
+      var ratio = h.depth / diameter;
+      if (counterbore) {
+        if (ratio > cfg.pocketMaxDepthToWidth) flags.push({ kind: 'counterbore', faces: h.ids, diameter: diameter, depth: h.depth, ratio: ratio });
+      } else if (ratio > cfg.holeMaxDepthToDiameter) {
+        flags.push({ kind: 'hole', faces: h.ids, diameter: diameter, depth: h.depth, ratio: ratio });
+      }
+    });
+
+    faces.forEach(function (f) {
+      if (!f.planar || !f.avg || f.area < 0.002) return;
+      var walls = f.adj.filter(function (j) {
+        var edges = sharedBoundaryEdges(f, faces[j]);
+        return edges.some(function (e) { return edgeConcave(f, faces[j], e); });
+      });
+      if (walls.length < 2) return;
+      var c = faceCentroid(f);
+      if (!c) return;
+      var start = [c.p[0] + f.avg[0] * 0.002, c.p[1] + f.avg[1] * 0.002, c.p[2] + f.avg[2] * 0.002];
+      if (rayHitAny(model, start, f.avg, eps) !== Infinity) return;
+      var depth = Infinity;
+      walls.forEach(function (j) {
+        var d = extentAlongNormal(faces[j], f.avg);
+        if (d < depth) depth = d;
+      });
+      var width = planeMinWidth(f, f.avg);
+      if (!(width > 1e-4) || !(depth < Infinity)) return;
+      var ratio = depth / width;
+      if (ratio > cfg.pocketMaxDepthToWidth) flags.push({ kind: 'pocket', faces: [f.id], width: width, depth: depth, ratio: ratio });
+    });
+    return { review: flags.length > 0, flags: flags };
+  }
 
   function detectMachinedSides(meshes) {
     var started = Date.now();
@@ -1034,8 +1377,13 @@
       debugFaces.push({ face: fi, role: 'feature', reach: reach.map(function (x) { return SIDE_NAMES[x]; }), mixed: mixed, width: Number(g.width.toFixed(4)) });
     });
 
-    var angled = { groups: 0, faces: {}, holes: 0 };
-    try { angled = detectAngledHoles(meshes); } catch (err) { angled = { groups: 0, faces: {}, holes: 0 }; }
+    var sharp = { review: false, note: false, faces: [] };
+    try { sharp = detectSharpCorners(meshes, features, debugFaces, cfg); } catch (err) { sharp = { review: false, note: false, faces: [] }; }
+    var deep = { review: false, flags: [] };
+    try { deep = detectDeepFeatures(meshes, cfg); } catch (err) { deep = { review: false, flags: [] }; }
+
+    var angled = { groups: 0, faces: {}, holes: 0, curvedReview: false, deepReview: false };
+    try { angled = detectAngledHoles(meshes); } catch (err) { angled = { groups: 0, faces: {}, holes: 0, curvedReview: false, deepReview: false }; }
 
     var undercut = false;
     var coverable = [];
@@ -1091,7 +1439,12 @@
       machinedSideCount: sideCount,
       detectedSideCount: detected,
       setupsOver4: detected > 4 || sideCount > 4,
-      hasUndercut: undercut,
+      hasUndercut: undercut || sharp.review || !!angled.curvedReview || !!angled.deepReview || !!deep.review,
+      sharpInternalCorner: !!sharp.review,
+      sharpInsideCorners: !!sharp.note,
+      curvedSurfaceHoles: !!angled.curvedReview,
+      deepAngledHoles: !!angled.deepReview || !!deep.review,
+      deepFeatures: deep.flags,
       detectionUncertain: uncertain,
       angledHoleGroups: angled.groups,
       debug: {
@@ -1115,6 +1468,13 @@
 
   var DEGENERATE_EDGE_IN = 1e-6;
 
+  // Values that round to zero must share one key. A tiny negative coordinate
+  // otherwise becomes "-0.00000" and splits a vertex from "0.00000".
+  function weldCoord(v) {
+    if (Math.abs(v) < 5e-6) return '0.00000';
+    return v.toFixed(5);
+  }
+
   function meshTopology(mesh) {
     var pos = mesh.attributes.position.array;
     var idx = mesh.index.array;
@@ -1123,7 +1483,7 @@
     var keys = [];
     var pts = [];
     for (var i = 0; i < pos.length / 3; i++) {
-      var key = pos[i * 3].toFixed(5) + ',' + pos[i * 3 + 1].toFixed(5) + ',' + pos[i * 3 + 2].toFixed(5);
+      var key = weldCoord(pos[i * 3]) + ',' + weldCoord(pos[i * 3 + 1]) + ',' + weldCoord(pos[i * 3 + 2]);
       if (!weld.has(key)) {
         weld.set(key, keys.length);
         keys.push(key);

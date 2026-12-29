@@ -196,17 +196,17 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' clock estimate shown', /per part/.test(priceText) && !/cycle time/i.test(priceText) && !/operations/.test(priceText), priceText.slice(0, 200));
   const single = await singlePriceCheck(page, '#estimate-body');
   record(tag + ' clock shows one estimated price with consistent totals', single.ok, single.detail);
-  record(tag + ' clock is not flagged for 3D surfacing', !/3D surfaces detected/.test(priceText), priceText.slice(0, 180));
+  record(tag + ' clock is not flagged for 3D surfacing', !/Curved 3D surfaces found/.test(priceText), priceText.slice(0, 180));
 
   await reset(page);
   await upload(page, path.join(FIXTURES, 'filleted_block.step'));
   const filletedPrice = await text(page, '#estimate-body');
-  record(tag + ' filleted block stays prismatic', /per part/.test(filletedPrice) && !/3D surfaces detected/.test(filletedPrice), filletedPrice.slice(0, 180));
+  record(tag + ' filleted block stays prismatic', /per part/.test(filletedPrice) && !/Curved 3D surfaces found/.test(filletedPrice), filletedPrice.slice(0, 180));
 
   await reset(page);
   await upload(page, path.join(FIXTURES, 'sculpted_dome.step'));
   const sculptedPrice = await text(page, '#estimate-body');
-  record(tag + ' sculpted dome gets an instant surfacing estimate', /per part/.test(sculptedPrice) && /3D surfaces detected\./.test(sculptedPrice) && !/surfacing time/.test(sculptedPrice) && !/hand quote/i.test(sculptedPrice), sculptedPrice.slice(0, 220));
+  record(tag + ' sculpted dome gets an instant surfacing estimate', /per part/.test(sculptedPrice) && /Curved 3D surfaces found/.test(sculptedPrice) && !/surfacing time/.test(sculptedPrice) && !/hand quote/i.test(sculptedPrice), sculptedPrice.slice(0, 220));
   await shot(page, tag + '_surfacing_estimate.png');
 
   await reset(page);

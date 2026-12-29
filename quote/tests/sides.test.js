@@ -111,6 +111,47 @@ function check(name, fn) {
     assert.strictEqual(tslot.sides.angledHoleGroups || 0, 0);
   });
 
+  const sharpPocket = await measure(path.join(localFixtures, 'sharp_pocket.step'));
+  const roundedPocket = await measure(path.join(localFixtures, 'rounded_pocket.step'));
+  const sharpFins = await measure(path.join(localFixtures, 'sharp_fins.step'));
+  check('closed sharp pocket keeps the normal quote and notes sharp inside corners', () => {
+    assert.strictEqual(!!sharpPocket.sides.sharpInternalCorner, false);
+    assert.strictEqual(sharpPocket.sides.hasUndercut, false);
+    assert.strictEqual(!!sharpPocket.sides.sharpInsideCorners, true);
+  });
+  check('pocket with R0.125 corners does not add sharp-corner review', () => {
+    assert.strictEqual(!!roundedPocket.sides.sharpInternalCorner, false);
+    assert.strictEqual(roundedPocket.sides.hasUndercut, false);
+    assert.strictEqual(!!roundedPocket.sides.sharpInsideCorners, false);
+  });
+  check('fins with sharp roots are noted when the fin walls are not visible face-on', () => {
+    assert.strictEqual(sharpFins.sides.hasUndercut, false);
+    assert.ok(sharpFins.sides.sharpInsideCorners || sharpFins.sides.machinedSideCount > 1);
+  });
+
+  const radial = await measure(path.join(localFixtures, 'radial_holes_cylinder.step'));
+  check('radial holes that enter a curved surface go to review', () => {
+    assert.strictEqual(!!radial.sides.curvedSurfaceHoles, true);
+    assert.strictEqual(radial.sides.hasUndercut, true);
+  });
+  const deepHole = await measure(path.join(localFixtures, 'deep_hole.step'));
+  const shallowHole = await measure(path.join(localFixtures, 'shallow_hole.step'));
+  const deepPocket = await measure(path.join(localFixtures, 'deep_pocket.step'));
+  const deepCounterbore = await measure(path.join(localFixtures, 'deep_counterbore.step'));
+  check('a hole deeper than 10 diameters goes to review', () => {
+    assert.strictEqual(!!deepHole.sides.deepAngledHoles, true);
+    assert.strictEqual(deepHole.sides.hasUndercut, true);
+  });
+  check('a shallow hole does not trip the depth ratio', () => {
+    assert.strictEqual(!!shallowHole.sides.deepAngledHoles, false);
+  });
+  check('a pocket deeper than 4 times its width goes to review', () => {
+    assert.strictEqual(!!deepPocket.sides.deepAngledHoles, true);
+  });
+  check('a counterbore deeper than 4 times its diameter goes to review', () => {
+    assert.strictEqual(!!deepCounterbore.sides.deepAngledHoles, true);
+  });
+
   console.log(passed + ' side detection tests passed');
 })().catch((err) => {
   console.error(err);

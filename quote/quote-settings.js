@@ -52,6 +52,16 @@
     SIDE_DETECTION_BUDGET_MS: 200,
     // Longest sideways reach assumed for a tool, measured from the stock boundary on that side.
     MAX_REACH_IN: 2.0,
+    // Drilled holes deeper than this multiple of their diameter need review.
+    HOLE_MAX_DEPTH_TO_DIAMETER: 10,
+    // Pockets and counterbores deeper than this multiple of their narrowest width need review.
+    POCKET_MAX_DEPTH_TO_WIDTH: 4,
+    // Corner fillet radius below this still counts as a sharp inside corner.
+    SHARP_CORNER_MIN_RADIUS_IN: 0.031,
+    // Walls shorter than this along the tool axis are ignored by the sharp-corner rule.
+    SHARP_CORNER_MIN_WALL_HEIGHT_IN: 0.03,
+    // Faces at or below this area are slivers and are ignored by the sharp-corner rule.
+    SHARP_CORNER_SLIVER_AREA_IN2: 0.002,
     // If more than this share of planar area is off every axis by more than 8 degrees, detection is uncertain.
     SIDE_OFF_AXIS_SHARE_MAX: 0.30,
 
