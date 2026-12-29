@@ -21,15 +21,30 @@
     MAX_DRAWING_BYTES: 15 * 1024 * 1024,
     ALLOWED_CAD_EXT: ['step', 'stp', 'iges', 'igs'],
 
+    // Temporary: aluminum-only instant estimates.
+    // Add ids from MATERIALS below to offer those materials again, here and on the homepage form.
+    // Doesn't change any material data or prices.
+    ENABLED_MATERIALS: ['al-6061', 'al-7075'],
+    // Manual quote only. Never sent to the pricing service.
+    OTHER_MATERIAL: { id: 'other', label: 'Other material (quoted on request)' },
+    // Former homepage form option, shown only if 'steel' is added to ENABLED_MATERIALS.
+    HOMEPAGE_EXTRA_MATERIALS: [{ id: 'steel', label: 'Carbon / Alloy Steel' }],
+
     // Labels only. Prices are not stored in the browser.
+    // Keep all entries so hidden materials can be turned back on.
     MATERIALS: [
-      { id: 'al-6061', label: '6061 aluminum' },
-      { id: 'al-7075', label: '7075 aluminum' },
+      { id: 'al-6061', label: '6061-T6 aluminum' },
+      { id: 'al-7075', label: '7075-T6 aluminum' },
       { id: 'ss-303', label: '303 stainless' },
       { id: 'ss-304', label: '304 stainless' },
       { id: 'ss-174', label: '17-4 stainless' },
       { id: 'delrin', label: 'Delrin' },
       { id: 'titanium', label: 'Titanium' }
+    ],
+    // Hidden homepage form finishes. Set show to true to offer one again.
+    HOMEPAGE_OPTIONAL_FINISHES: [
+      { label: 'Passivate', before: 'Bead blast', show: false },
+      { label: 'Heat treat', before: 'Per print', show: false }
     ],
     QUANTITY_BREAKS: [1, 5, 10, 25, 50],
 

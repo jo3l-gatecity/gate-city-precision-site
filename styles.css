@@ -534,3 +534,11 @@ body::before {
     opacity: 0.16;
   }
 }
+
+/* Aluminum positioning */
+#materials .alloy-list { margin: 0; display: grid; gap: 1.15rem; }
+#materials .other-material { margin-top: .35rem; padding-top: 1.15rem; border-top: 1px solid var(--line); }
+#materials .text-link {
+  padding: 0; border: 0; background: none; color: var(--accent);
+  font: inherit; text-decoration: underline; text-underline-offset: .22em; cursor: pointer;
+}

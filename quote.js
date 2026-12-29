@@ -31,6 +31,42 @@ const QUOTE_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzC9PCPjM4q3JDPz
   var formError = document.getElementById('qf-error');
   var summary = document.getElementById('quote-summary');
 
+  // Temporary material restriction. Both quote forms use ENABLED_MATERIALS.
+  var materialSelect = document.getElementById('qf-material');
+  var materialSettings = window.GCP_QUOTE_SETTINGS;
+  if (materialSelect && materialSettings && materialSettings.ENABLED_MATERIALS) {
+    var enabledMaterials = materialSettings.ENABLED_MATERIALS;
+    materialSelect.innerHTML = '';
+    function addMaterialOption(value, label) {
+      var option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      materialSelect.appendChild(option);
+    }
+    addMaterialOption('', 'Select material…');
+    materialSettings.MATERIALS.concat(materialSettings.HOMEPAGE_EXTRA_MATERIALS || []).forEach(function (material) {
+      if (enabledMaterials.indexOf(material.id) !== -1) addMaterialOption(material.label, material.label);
+    });
+    if (materialSettings.OTHER_MATERIAL) {
+      addMaterialOption(materialSettings.OTHER_MATERIAL.label, materialSettings.OTHER_MATERIAL.label);
+    }
+  }
+
+  if (materialSettings && materialSettings.HOMEPAGE_OPTIONAL_FINISHES) {
+    materialSettings.HOMEPAGE_OPTIONAL_FINISHES.forEach(function (finish) {
+      if (!finish.show) return;
+      var boxes = Array.prototype.slice.call(form.querySelectorAll('input[name="finish"]'));
+      var before = boxes.filter(function (el) { return el.value === finish.before; })[0];
+      if (!before) return;
+      var original = before.closest('label');
+      var label = original.cloneNode(true);
+      label.querySelector('input').value = finish.label;
+      label.querySelector('input').checked = false;
+      label.querySelector('span').textContent = finish.label;
+      original.parentNode.insertBefore(label, original);
+    });
+  }
+
   var files = [];
   var lastFocus = null;
   var sending = false;
@@ -51,6 +87,9 @@ const QUOTE_ENDPOINT = 'https://script.google.com/macros/s/AKfycbzC9PCPjM4q3JDPz
     if (!successPanel.hidden && !sending) { /* keep as is */ }
     if (formPanel.hidden && successPanel.hidden === false) resetAll();
     showPanel(formPanel);
+    if (trigger && trigger.hasAttribute && trigger.hasAttribute('data-other-material') && materialSettings && materialSettings.OTHER_MATERIAL) {
+      document.getElementById('qf-material').value = materialSettings.OTHER_MATERIAL.label;
+    }
     setTimeout(function () {
       var first = document.getElementById('qf-name');
       (first || dialog).focus();

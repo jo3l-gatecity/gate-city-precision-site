@@ -216,10 +216,16 @@ async function runViewport(browser, width, height, tag) {
   record(tag + ' exact disclaimer', disclaimer === 'Estimate only, Joel confirms the final price within 1 business day.', disclaimer);
   await shot(page, tag + '_02_preview_estimate.png');
 
-  // Every material
-  const titaniumLabel = await page.$eval('input[name="material"][value="titanium"] + span', (el) => el.textContent.trim());
-  record(tag + ' titanium label is just Titanium', titaniumLabel === 'Titanium', titaniumLabel);
-  const materials = ['al-6061', 'al-7075', 'ss-303', 'ss-304', 'ss-174', 'delrin', 'titanium'];
+  // Every enabled material
+  const offered = await page.$$eval('input[name="material"]', (els) => els.map((el) => ({ id: el.value, label: el.nextElementSibling.textContent.trim(), checked: el.checked })));
+  const expected = await page.evaluate(() => {
+    const c = window.GCP_QUOTE_SETTINGS;
+    return c.MATERIALS.filter((m) => c.ENABLED_MATERIALS.indexOf(m.id) !== -1).concat(c.OTHER_MATERIAL).map((m) => ({ id: m.id, label: m.label }));
+  });
+  record(tag + ' only enabled materials and manual option are shown',
+    JSON.stringify(offered.map((m) => ({ id: m.id, label: m.label }))) === JSON.stringify(expected), JSON.stringify(offered));
+  record(tag + ' 6061 aluminum is the default', offered.some((m) => m.id === 'al-6061' && m.checked), JSON.stringify(offered));
+  const materials = expected.filter((m) => m.id !== 'other').map((m) => m.id);
   const materialPrices = {};
   for (const id of materials) {
     await page.$eval('input[name="material"][value="' + id + '"]', (el) => el.click());
@@ -231,13 +237,15 @@ async function runViewport(browser, width, height, tag) {
   const uniqueMaterialPrices = new Set(Object.values(materialPrices));
   record(tag + ' material prices differ', uniqueMaterialPrices.size === materials.length, JSON.stringify(materialPrices));
   record(
-    tag + ' aluminum is cheapest and titanium is dearest',
-    materialPrices['al-6061'] < materialPrices['al-7075'] &&
-      materialPrices['al-7075'] < materialPrices.titanium &&
-      materials.every((id) => id === 'titanium' || materialPrices[id] < materialPrices.titanium) &&
-      materials.every((id) => id.indexOf('al-') === 0 || materialPrices[id] > materialPrices['al-6061']),
+    tag + ' 6061 aluminum is cheaper than 7075 aluminum',
+    materialPrices['al-6061'] < materialPrices['al-7075'],
     JSON.stringify(materialPrices)
   );
+  await page.$eval('input[name="material"][value="other"]', (el) => el.click());
+  const otherBody = await text(page, '#estimate-body');
+  record(tag + ' other material needs a hand quote',
+    /hand quote/i.test(otherBody) && /quoted on request/i.test(otherBody) && !otherBody.includes('$'), otherBody.slice(0, 160));
+
   await clickSel(page, 'input[name="material"][value="al-6061"]');
 
   await clickNext(page);

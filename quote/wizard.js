@@ -132,7 +132,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
       return;
     }
     banner.hidden = false;
-    document.title = 'Instant estimate draft | Gate City Precision';
+    document.title = 'Aluminum instant estimate draft | Gate City Precision';
     var robots = document.getElementById('robots-meta');
     if (robots) robots.setAttribute('content', 'noindex, nofollow');
   }
@@ -147,6 +147,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var reasons = estimate.reasons || [];
     var joined = (estimate.messages || []).join(' ');
     var messages = [];
+    if (reasons.indexOf('material_on_request') !== -1) {
+      messages.push('This material is quoted on request. Continue and tell Joel which material you need in the notes.');
+    }
     if (estimate.unavailable || reasons.indexOf('pricing_unavailable') !== -1) {
       messages.push('This part could not be priced here. Continue and send it to Joel with Request a Quote.');
     }
@@ -240,7 +243,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   function renderChoices() {
     els.materialChoices.innerHTML = '';
-    config.MATERIALS.forEach(function (material) {
+    config.MATERIALS.filter(function (material) {
+      return config.ENABLED_MATERIALS.indexOf(material.id) !== -1;
+    }).concat(config.OTHER_MATERIAL ? [config.OTHER_MATERIAL] : []).forEach(function (material) {
       var label = document.createElement('label');
       label.className = 'choice';
       var input = document.createElement('input');
@@ -567,8 +572,29 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     };
   }
 
+  // Only enabled materials get an instant price. Everything else goes to manual review.
+  function manualMaterialEstimate() {
+    if (config.ENABLED_MATERIALS.indexOf(state.materialId) !== -1) return null;
+    if (estimateTimer) clearTimeout(estimateTimer);
+    estimateTimer = null;
+    estimateSeq += 1;
+    if (estimateAbort) estimateAbort.abort();
+    estimateAbort = null;
+    lastPricedHtml = '';
+    return renderEstimate({
+      manual: true,
+      reasons: ['material_on_request'],
+      messages: [],
+      quantity: state.quantity,
+      current: null,
+      breaks: []
+    });
+  }
+
   function requestEstimate() {
     if (state.multiBody) return Promise.resolve(renderMultiBody());
+    var manualMaterial = manualMaterialEstimate();
+    if (manualMaterial) return Promise.resolve(manualMaterial);
     var seq = ++estimateSeq;
     var payload = pricingRequestBody();
     var cacheKey = priceCacheKey(payload);
@@ -622,6 +648,8 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   function updateEstimate() {
     if (state.multiBody) return renderMultiBody();
+    var manualMaterial = manualMaterialEstimate();
+    if (manualMaterial) return manualMaterial;
     var payload = pricingRequestBody();
     var cached = priceCache[priceCacheKey(payload)];
     if (cached) {
@@ -992,7 +1020,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
 
   function buildPayload(estimate) {
     var itarYes = state.itarCui === 'yes';
-    var material = config.MATERIALS.filter(function (m) { return m.id === state.materialId; })[0];
+    var material = config.MATERIALS.concat(config.OTHER_MATERIAL || []).filter(function (m) { return m.id === state.materialId; })[0];
     var files = [];
     if (!itarYes && state.file) {
       files.push({
@@ -1086,7 +1114,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     var lines = [
       'Gate City Precision estimate',
       'Part file: ' + (state.file ? state.file.name : 'Not attached'),
-      'Material: ' + ((config.MATERIALS.filter(function (m) { return m.id === state.materialId; })[0] || {}).label || state.materialId),
+      'Material: ' + ((config.MATERIALS.concat(config.OTHER_MATERIAL || []).filter(function (m) { return m.id === state.materialId; })[0] || {}).label || state.materialId),
       'Quantity: ' + state.quantity,
       'Finish: ' + finishLabel(),
       'Add-ons: ' + addonSummary()
@@ -1133,7 +1161,9 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     document.getElementById('sent-confirm').hidden = true;
     document.getElementById('request-quote').hidden = config.ENABLE_SUBMIT !== true;
     document.getElementById('request-quote').disabled = false;
-    document.getElementById('request-quote').textContent = 'Request this quote';
+    var otherMaterial = !!(estimate && estimate.reasons && estimate.reasons.indexOf('material_on_request') !== -1);
+    document.getElementById('confirm-heading').textContent = otherMaterial ? 'Send for review' : 'Estimate ready';
+    document.getElementById('request-quote').textContent = otherMaterial ? 'Send for review' : 'Request this quote';
     document.getElementById('handoff-note').textContent = state.itarCui === 'yes'
       ? 'Do not upload the controlled CAD file. Paste your estimate, and email or call Joel if he needs the file.'
       : 'Attach your CAD file and paste your estimate so Joel can confirm the price within 1 business day.';
@@ -1230,7 +1260,7 @@ import { OrbitControls } from './vendor/OrbitControls.js';
     if (total > (config.MAX_SUBMIT_BYTES || 15 * 1024 * 1024)) {
       throw new Error('The files are over the 15 MB upload limit. Use Request a Quote and attach a smaller file, or email Joel.');
     }
-    var material = config.MATERIALS.filter(function (m) { return m.id === state.materialId; })[0];
+    var material = config.MATERIALS.concat(config.OTHER_MATERIAL || []).filter(function (m) { return m.id === state.materialId; })[0];
     var summary = document.getElementById('estimate-summary').textContent;
     var current = estimate && estimate.current;
     var payload = {
