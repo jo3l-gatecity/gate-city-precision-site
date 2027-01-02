@@ -66,3 +66,17 @@ These flat payload fields are the planned quote-sheet columns for a later job-fi
 | Estimate high | `estimateHighUsd` | dollars per part, or null |
 
 Contact fields, file metadata, and the dry-run flags sit beside these columns. See `apps-script-notes.md` for the later quote-form hookup. The private pricing script is not stored in this repository.
+
+## Gate City quote endpoint preparation
+
+One line in `quote/quote-settings.js`, line 13, changes `QUOTE_ENDPOINT` to `REPLACE_WITH_GATECITY_EXEC_URL`. This branch must not be merged or published while the placeholder remains.
+
+Before release, replace the placeholder with the full production web app URL (ending in `/exec`) of the separate quote-form project deployed as joel@gatecityprecision.com, with Execute as **Me** and access **Anyone**. Use the URL shown by Apps Script, preferably the standard `https://script.google.com/macros/s/<deployment-id>/exec` form.
+
+The homepage Request a Quote form has its own endpoint in `quote.js`, line 9. Set that line to the same new URL in the same release, otherwise homepage requests still go to the personal account. The homepage form only accepts the standard `/macros/s/...` URL in its current validation.
+
+`PRICING_ENDPOINT` is unchanged. To roll back, restore both quote endpoints to the previous personal-account URL.
+
+```js
+QUOTE_ENDPOINT: 'REPLACE_WITH_GATECITY_EXEC_URL',
+```
