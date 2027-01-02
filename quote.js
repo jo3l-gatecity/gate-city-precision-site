@@ -6,7 +6,7 @@
    ------------------------------------------------------------------ */
 
 // >>> Paste the deployed Apps Script Web App URL (ends in /exec) here. <<<
-const QUOTE_ENDPOINT = 'REPLACE_WITH_GATECITY_EXEC_URL';
+const QUOTE_ENDPOINT = 'https://script.google.com/macros/s/AKfycbwTSyBhhx3L7-LpHZOt2PU-IGEHRPbIDL3Mexhtf04ox6izzls_a76CgvWjqcOJvxyvqA/exec';
 
 (function () {
   'use strict';

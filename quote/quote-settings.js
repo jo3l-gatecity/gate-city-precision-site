@@ -10,7 +10,7 @@
     MAX_SUBMIT_BYTES: 15 * 1024 * 1024,
 
     // Existing homepage quote-form endpoint. Wizard submits use this same URL.
-    QUOTE_ENDPOINT: 'REPLACE_WITH_GATECITY_EXEC_URL',
+    QUOTE_ENDPOINT: 'https://script.google.com/macros/s/AKfycbwTSyBhhx3L7-LpHZOt2PU-IGEHRPbIDL3Mexhtf04ox6izzls_a76CgvWjqcOJvxyvqA/exec',
 
     // Private pricing web app deployed by Joel. The URL exposes no rates.
     PRICING_ENDPOINT: 'https://script.google.com/macros/s/AKfycbzgkeYKFz0ZkR9TuFE0rMYoQwXvvbKy6jziso5Wdl9rb39V7kY_QumUoxntlOL-g3i93g/exec',
